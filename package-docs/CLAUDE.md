@@ -44,6 +44,10 @@ derives field names, submitted data, defaults, and helpers from the schema.
   PascalCase aliases.
 - Use `Form.useField(name)` for composed field UIs and `Form.useForm()` for
   form-level controls. Keep these hooks inside descendants of the form.
+- Number inputs expose numbers through the hooks and use `undefined` when
+  cleared. An untouched `z.boolean()` checkbox submits `false`. Use a
+  refinement to require explicit consent. Optional fields and Zod defaults
+  retain their schema behavior.
 
 Ozef infers these native input types from Zod 4 string formats:
 
@@ -149,10 +153,12 @@ when translating native props into a composite control.
 
 ## Constraints
 
-- Install Zod `^4.4.3`, React/React DOM `^19.2.0`, and Jotai `^2.4.2` alongside
+- Install Zod `^4.6.6`, React/React DOM `^19.2.0`, and Jotai `^2.4.2` alongside
   Ozef.
-- Ozef validates each field with its Zod schema before submission. Treat Zod as
-  the source of truth rather than duplicating validation in event handlers.
+- Ozef validates fields on change and the full object on submit. For synchronous
+  `.refine()` and `.superRefine()` checks, set `path: ["fieldName"]` to show the
+  error on that field. Issues without a matching field appear under
+  `<Form.Error name="submission" />`.
 - Import only from `ozef`; do not depend on internal files or `dist` paths.
 - When changing a form, test successful submission, invalid input behavior, and
   any custom component adapter contract.

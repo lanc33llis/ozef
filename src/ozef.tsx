@@ -15,6 +15,7 @@ import {
   getEnumOptions,
   getErrorMessage,
   getLiteralValue,
+  getSubmissionErrors,
   getUnionOptions,
   getZodInputType,
   getZodTypeName,
@@ -51,6 +52,7 @@ function ozef<
   IP = object,
   EP = object,
   SP = object,
+  RP = object,
 >({
   schema,
   Container = "form",
@@ -58,15 +60,16 @@ function ozef<
   Error: ErrorComponent = DefaultError as React.FC<
     FormErrorComponentProps & EP
   >,
-  InputRadio = DefaultInputRadio as React.FC<FormInputProps & IP>,
+  InputRadio = DefaultInputRadio as React.FC<FormInputProps & RP>,
   Select = DefaultSelect,
   Option = DefaultOption,
   Submit = DefaultSubmit as React.FC<FormSubmitProps & SP>,
   ariaLabel,
   defaults,
-}: CreateFormArgs<T, IP, EP, SP>) {
+}: CreateFormArgs<T, IP, EP, SP, RP>) {
   type ParsedFormData = ParsedData<T>;
   type FieldProps = FormInputProps & IP;
+  type RadioProps = FormInputProps & RP;
   type ErrorProps = FormErrorComponentProps & EP;
   type SubmitProps = FormSubmitProps & SP;
   type CapitalizedKey = Capitalize<keyof T & string>;
@@ -142,38 +145,29 @@ function ozef<
             e.preventDefault();
             setSubmitted(true);
 
-            const nextErrors = {} as FormErrors<T>;
-            const parsedFormData = {} as ParsedFormData;
+            const values: RawFormData = {};
+            const touched: Partial<Record<keyof T, boolean>> = {};
+            for (const key of keys) {
+              values[key] = parseFormValue(getScheme(key), formData[key]);
+              touched[key] = true;
+            }
+            setTouched(touched);
+            const result = schema.safeParse(values);
 
-            keys.forEach((key) => {
-              const value = formData[key];
-              const result = validateField(key, value);
-
-              if (result.success) {
-                nextErrors[key] = undefined;
-                parsedFormData[key] = result.data as ParsedFormData[typeof key];
-              } else {
-                nextErrors[key] = result.error as any;
-              }
-            });
-
-            setTouched(
-              keys.reduce((acc, key) => ({ ...acc, [key]: true }), {}),
-            );
-            setErrors(nextErrors);
-
-            if (
-              Object.values(nextErrors).some((error) => error !== undefined)
-            ) {
+            if (!result.success) {
+              setErrors(
+                getSubmissionErrors(result.error, schema.shape) as FormErrors<T>,
+              );
               return;
             }
 
+            setErrors({});
             if (props.onSubmit) {
               setSubmitting(true);
 
               Promise.resolve(
                 props.onSubmit(
-                  parsedFormData,
+                  result.data as ParsedFormData,
                   createUtils(setFormData, setErrors, setTouched, setSubmitting),
                 ),
               ).finally(() => setSubmitting(false));
@@ -256,7 +250,8 @@ function ozef<
       "aria-invalid": field.invalid,
       "aria-required": field.required,
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-        field.setValue(e.target.value as ParsedFormData[K]);
+        const value = parseFormValue(scheme, e.target.value);
+        field.setValue(value as ParsedFormData[K]);
         props.onChange?.(e);
       },
       onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
@@ -319,7 +314,7 @@ function ozef<
     value,
     errorClassName,
     ...props
-  }: GenericChoiceProps<T, IP>) => {
+  }: GenericChoiceProps<T, RP>) => {
     const field = useFieldState(name);
     const checked = field.value === value;
     const radioProps = stripInputMetaProps(props as FormInputProps);
@@ -351,7 +346,7 @@ function ozef<
 
     return (
       <InputRadio
-        {...(inputProps as FieldProps)}
+        {...(inputProps as RadioProps)}
         {...getInputMetadata(field, inputProps)}
         radioValue={value}
       />
@@ -433,7 +428,7 @@ function ozef<
 
   Form.Field = Field;
   Form.Error = ErrorNamespace;
-  Form.Radio = GenericRadio as React.FC<GenericChoiceProps<T, IP>>;
+  Form.Radio = GenericRadio as React.FC<GenericChoiceProps<T, RP>>;
   Form.Option = GenericOption;
   Form.Errors = AllErrors;
 
@@ -450,7 +445,7 @@ function ozef<
 
       getEnumOptions(unwrappedScheme).forEach((option: string) => {
         const capitalizedOption = capitalized(option);
-        (FieldComponent as any)[capitalizedOption] = (props: FieldProps) => (
+        (FieldComponent as any)[capitalizedOption] = (props: RadioProps) => (
           <GenericRadio name={key} value={option} {...props} />
         );
       });

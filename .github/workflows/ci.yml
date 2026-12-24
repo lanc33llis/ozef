@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run test --runInBand
+      - run: bunx tsc --noEmit
+      - run: bun run build
+      - name: Type-check and build the example against the library
+        working-directory: examples/vite-react
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun audit --audit-level=high
+      - run: bun audit --audit-level=high

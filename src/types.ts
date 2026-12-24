@@ -79,7 +79,7 @@ export type GenericFieldProps<T extends OzefInputSchema> = {
 
 export type GenericChoiceProps<
   T extends OzefInputSchema,
-  ExtraProps = {},
+  ExtraProps = object,
 > = {
   name: keyof T & string;
   value: string;
@@ -98,12 +98,18 @@ export type CapitalizeKeys<T> = {
   [key in keyof T as Capitalize<key & string>]: T[key];
 };
 
-export interface CreateFormArgs<T extends OzefInputSchema, IP, EP, SP> {
+export interface CreateFormArgs<
+  T extends OzefInputSchema,
+  IP,
+  EP,
+  SP,
+  RP = object,
+> {
   schema: ZodObject<T>;
   Container?: React.ElementType;
   Input?: React.FC<FormInputProps & IP>;
   InputMetaProps?: InputMetaProps;
-  InputRadio?: React.FC<FormInputProps & IP>;
+  InputRadio?: React.FC<FormInputProps & RP>;
   Select?: React.FC<FormSelectProps>;
   Option?: React.FC<FormOptionProps>;
   Error?: React.FC<FormErrorComponentProps & EP>;
@@ -115,6 +121,6 @@ export interface CreateFormArgs<T extends OzefInputSchema, IP, EP, SP> {
 export type StringLiteralChoices<Value> =
   [Value] extends [string]
     ? string extends Value & string
-      ? {}
+      ? unknown
       : CapitalizeKeys<{ [choice in Value & string]: React.FC<any> }>
-    : {};
+    : unknown;

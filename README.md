@@ -13,8 +13,9 @@ layout.
 npm i ozef zod jotai
 ```
 
-Ozef expects React, React DOM, Jotai, and Zod to be installed by the app. The
-current peer range targets Zod 4.
+Ozef expects React and React DOM 19.2+, Jotai 2, and Zod 4 to be installed
+by the app. Use Zod 4.6.6 or later in the 4.x series for the
+[collection validation fix](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
 
 ## Supported Schemas
 
@@ -46,6 +47,32 @@ schema.
 
 Other Zod types may work only if they behave like one of those primitives, but
 they are not part of the supported API yet.
+
+## Validation and field values
+
+Ozef validates each field as you edit it. On submit, it parses the entire
+object, including synchronous `.refine()` and `.superRefine()` checks.
+Use a field path to show a cross-field error next to the relevant input.
+
+```tsx
+const PasswordForm = ozef({
+  schema: z
+    .object({ password: z.string().min(8), confirm: z.string() })
+    .refine(({ password, confirm }) => password === confirm, {
+      path: ["confirm"],
+      message: "Passwords must match",
+    }),
+});
+```
+
+`<PasswordForm.Error name="confirm" />` displays this error. Issues without
+a matching field appear under `<PasswordForm.Error name="submission" />`.
+
+- Number inputs expose numbers through `useField()` and `useForm()`. Clearing
+  a number input sets its value to `undefined`.
+- An untouched `z.boolean()` checkbox submits `false`. Optional fields and
+  schema defaults keep their Zod behavior. To require consent, use
+  `z.boolean().refine((accepted) => accepted, "Accept the terms")`.
 
 ## Basic Usage
 
@@ -717,3 +744,13 @@ Render every visible error with:
 
 See `examples/vite-react` for a minimal Vite app using the current recommended
 API with custom inputs, hooks, field errors, and submit errors.
+
+The example links to the local package. From the repository root, run
+
+```sh
+bun install --frozen-lockfile
+bun run build
+cd examples/vite-react
+bun install --frozen-lockfile
+bun run dev
+```

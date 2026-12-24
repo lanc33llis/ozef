@@ -77,15 +77,31 @@ export const getZodInputType = (scheme: ZodTypeAny) => {
 export const isRequired = (scheme: ZodTypeAny) => !scheme.isOptional();
 
 export const parseFormValue = (scheme: ZodTypeAny, value: unknown) => {
-  if (getZodTypeName(scheme) === "number") {
-    if (value === "" || value === undefined || value === null) {
-      return undefined;
-    }
+  const type = getZodTypeName(scheme);
+  if (type === "boolean" && value === undefined && isRequired(scheme)) {
+    return false;
+  }
 
-    return Number(value);
+  if (type === "number" && typeof value === "string") {
+    return value === "" ? undefined : Number(value);
   }
 
   return value;
+};
+
+export const getSubmissionErrors = (error: ZodError, shape: object) => {
+  const messages: Record<string, string> = Object.create(null);
+  for (const issue of error.issues) {
+    const [field] = issue.path;
+    const key =
+      typeof field === "string" && Object.hasOwn(shape, field)
+        ? field
+        : "submission";
+    messages[key] = messages[key]
+      ? `${messages[key]}, ${issue.message}`
+      : issue.message;
+  }
+  return messages;
 };
 
 export const getErrorMessage = (error: ZodError | string | undefined) => {

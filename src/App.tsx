@@ -7,7 +7,7 @@ const TestForm = ozef({
     something: z.boolean(),
     else: z.string().min(0).max(10),
   }),
-  Submit: (props) => {
+  Submit: () => {
     return <button type="submit">submit</button>;
   },
   Error: ({ error }) => <p>{error}</p>,
@@ -21,11 +21,9 @@ const App = () => {
   return (
     <main>
       <TestForm
-        onSubmit={(vals, utils) => {
-          // await Timeout(2000);
+        onSubmit={(vals) => {
           console.log(vals);
           console.log("Submitted");
-          // utils.setError("submission", "Something went wrong");
         }}
       >
         <TestForm.Field.Something />

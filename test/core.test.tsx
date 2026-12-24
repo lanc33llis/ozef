@@ -30,6 +30,90 @@ test("creates select option components without calling hooks outside components"
   ).not.toThrow();
 });
 
+test("checks the whole schema on submit and clears refinement errors on retry", async () => {
+  const onSubmit = jest.fn();
+  const Form = ozef({
+    schema: z
+      .strictObject({ start: z.number(), end: z.number() })
+      .refine(({ start, end }) => end > start, {
+        path: ["end"],
+        message: "End must follow start",
+      })
+      .refine(({ start, end }) => start !== end, "Dates must differ"),
+    defaults: { start: 2, end: 2 },
+  });
+
+  render(
+    <Form data-testid="form" onSubmit={onSubmit}>
+      <Form.Field.Start />
+      <Form.Field.End aria-label="End" />
+      <Form.Error.End />
+      <Form.Error.Submission />
+    </Form>,
+  );
+
+  fireEvent.submit(screen.getByTestId("form"));
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(screen.getByText("End must follow start")).toBeInTheDocument();
+  expect(screen.getByText("Dates must differ")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("End"), { target: { value: "3" } });
+  fireEvent.submit(screen.getByTestId("form"));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0][0]).toEqual({ start: 2, end: 3 });
+  expect(screen.queryByText("End must follow start")).toBeNull();
+  expect(screen.queryByText("Dates must differ")).toBeNull();
+});
+
+test("reports all issues from a refinement on an unchecked boolean", () => {
+  const onSubmit = jest.fn();
+  const Form = ozef({
+    schema: z.object({ terms: z.boolean() }).superRefine(({ terms }, ctx) => {
+      if (!terms) {
+        for (const message of ["Read the terms", "Check the box"]) {
+          ctx.addIssue({ code: "custom", path: ["terms"], message });
+        }
+      }
+    }),
+  });
+
+  render(
+    <Form data-testid="form" onSubmit={onSubmit}>
+      <Form.Field.Terms />
+      <Form.Error.Terms />
+    </Form>,
+  );
+
+  fireEvent.submit(screen.getByTestId("form"));
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(screen.getByRole("checkbox")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByText("Read the terms, Check the box")).toBeInTheDocument();
+});
+
+test("number inputs expose numbers through hooks and clear to undefined", () => {
+  const Form = ozef({ schema: z.object({ age: z.number().optional() }) });
+  const Preview = () => {
+    const field = Form.useField("age");
+    const form = Form.useForm();
+    return <output>{typeof field.value} / {typeof form.values.age}</output>;
+  };
+
+  render(
+    <Form>
+      <Form.Field.Age />
+      <Preview />
+    </Form>,
+  );
+
+  const input = screen.getByRole("spinbutton");
+  fireEvent.change(input, { target: { value: "-2.5" } });
+  expect(screen.getByRole("status")).toHaveTextContent("number / number");
+  expect(Form.Field.Age.getValue()).toBe(-2.5);
+  fireEvent.change(input, { target: { value: "" } });
+  expect(screen.getByRole("status")).toHaveTextContent("undefined / undefined");
+  expect(Form.Field.Age.getValue()).toBeUndefined();
+});
+
 test("submits parsed number values", async () => {
   const onSubmit = jest.fn();
   const Form = ozef({
@@ -372,6 +456,37 @@ test("does not submit invalid values", async () => {
   await waitFor(() => expect(onSubmit).not.toHaveBeenCalled());
 });
 
+test("untouched checkboxes submit false while preserving optional and default values", async () => {
+  const onSubmit = jest.fn();
+  const Form = ozef({
+    schema: z.object({
+      remember: z.boolean(),
+      optional: z.boolean().optional(),
+      enabled: z.boolean().default(true),
+      preset: z.boolean(),
+    }),
+    defaults: { preset: true },
+  });
+
+  render(
+    <Form data-testid="form" onSubmit={onSubmit}>
+      <Form.Field.Remember />
+      <Form.Field.Optional />
+      <Form.Field.Enabled />
+      <Form.Field.Preset />
+    </Form>,
+  );
+
+  fireEvent.submit(screen.getByTestId("form"));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0][0]).toStrictEqual({
+    remember: false,
+    optional: undefined,
+    enabled: true,
+    preset: true,
+  });
+});
+
 test("submits checkbox values", async () => {
   const onSubmit = jest.fn();
   const Form = ozef({
@@ -537,6 +652,28 @@ test("passes error metadata to custom input components", async () => {
     expect(screen.getByTestId("name")).toHaveAttribute("data-errorful", "true"),
   );
   expect(screen.getByTestId("name")).toHaveClass("invalid");
+});
+
+test("infers custom input and radio props independently", () => {
+  const Form = ozef({
+    schema: z.object({ name: z.string(), plan: z.enum(["starter", "pro"]) }),
+    Input: ({ label, inputProps }: OzefInputProps & { label: string }) => (
+      <input name={inputProps.name} aria-label={label} />
+    ),
+    InputRadio: ({ caption, inputProps }: OzefInputProps & { caption: string }) => (
+      <input type={inputProps.type} aria-label={caption} />
+    ),
+  });
+
+  render(
+    <Form>
+      <Form.Field.Name label="Name" />
+      <Form.Radio name="plan" value="starter" caption="Starter" />
+    </Form>,
+  );
+
+  expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Starter" })).toBeInTheDocument();
 });
 
 test("passes radio metadata to custom radio components", () => {
