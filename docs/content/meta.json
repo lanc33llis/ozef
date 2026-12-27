@@ -1,0 +1,16 @@
+{
+  "pages": [
+    "---Essentials---",
+    "index",
+    "fields",
+    "validation",
+    "---Guides---",
+    "editing",
+    "submission",
+    "custom-components",
+    "---Reference---",
+    "hooks",
+    "schemas",
+    "whats-new"
+  ]
+}

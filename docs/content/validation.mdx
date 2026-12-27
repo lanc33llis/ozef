@@ -1,0 +1,80 @@
+---
+title: Validation
+description: Check individual fields, compare related values and wait for async results.
+icon: ListChecks
+---
+
+## When errors appear
+
+By default, Ozef validates the whole object on mount, after an edit, on reset
+and on submit. A field message becomes visible after blur or a submit attempt.
+Use `Form.Error` beside the field, or `Form.Errors` for a summary.
+
+## Match two values
+
+Give an object refinement a field path so users see the message where they
+can fix it. A refinement without a matching field appears in the
+`submission` error after submit.
+
+```tsx
+const Password = ozef({
+  schema: z.object({
+    password: z.string().min(8),
+    confirm: z.string(),
+  }).refine(({ password, confirm }) => password === confirm, {
+    path: ["confirm"],
+    message: "Passwords must match",
+  }),
+});
+```
+
+Render `<Password.Error name="confirm" />` next to the confirmation input.
+
+## Async checks
+
+A refinement can return a promise. Skip network calls for values that
+already fail a cheap local check.
+
+```tsx
+const Account = ozef({
+  schema: z.object({
+    username: z.string().min(3).refine(
+      (name) => name.length < 3 || isAvailable(name),
+      "That username is taken",
+    ),
+  }),
+});
+
+function Availability() {
+  const { isValidating } = Account.useForm();
+  return isValidating ? <span role="status">Checking…</span> : null;
+}
+```
+
+Place `Availability` inside `Account`. Submitting waits for the current
+validation. Edits cancel pending submission attempts and late results are
+ignored. Existing network calls can still complete.
+
+## Validation timing in 0.6.0
+
+[Version 0.6.0](./whats-new.mdx) adds three factory options.
+
+```tsx
+const Signup = ozef({
+  schema,
+  validateOn: "blur",
+  revalidateOn: "change",
+  debounceMs: 300,
+});
+```
+
+- `validateOn` defaults to `"change"`. Choose `"blur"` to check after leaving a
+  control or `"submit"` to wait for submission. Both skip mount and reset checks.
+- `revalidateOn` controls checks after the first submit attempt until reset.
+  It defaults to `validateOn`.
+- `debounceMs` waits for a pause between changes. The default is zero.
+  Input values update immediately and submit bypasses the delay.
+
+Unchanged fields reuse async checks across edits. Put checks that depend on
+multiple inputs on the object. Submit refreshes completed checks and can
+reuse pending ones. Reset clears the cache.

@@ -1,0 +1,52 @@
+---
+title: Submission and errors
+description: Save parsed values, display server feedback and handle retries.
+icon: Send
+---
+
+## Submit data
+
+The form runs the complete object schema before calling `onSubmit`. Return
+the save promise so Ozef can disable the submit button while it is pending.
+
+```tsx
+const Account = ozef({ schema: z.object({ email: z.email() }) });
+
+<Account
+  noValidate
+  onSubmit={async (data, utils) => {
+    const response = await fetch("/api/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    if (response.status === 409) {
+      utils.setError("email", "Email already in use");
+    } else if (!response.ok) {
+      utils.setError("submission", "Unable to create account");
+    }
+  }}
+>
+  <label>Email <Account.Field.Email /></label>
+  <Account.Error.Email />
+  <Account.Error.Submission />
+  <Account.Submit>Create account</Account.Submit>
+</Account>;
+```
+
+## Display errors
+
+Use `setError(field, message)` to target an input or `setError("submission", message)`
+for the whole form. A rejected save shows a generic message and allows retry.
+Use `<Account.Errors />` in place of the individual error components to
+display all visible messages together.
+
+## Handle edits during a save
+
+A save blocks duplicate submissions until it settles or the form resets.
+In [0.6.0](./whats-new.mdx), editing during a save also prevents stale
+`utils.setError` or `utils.reset` calls from changing the new draft.
+
+The 0.6.0 form hook adds `clearError("email")`, `clearError("submission")`
+and `clearErrors()`. Dismissing an error leaves input values intact.
+Validation can show the message again.

@@ -7,10 +7,12 @@ Ozef builds a typed form component from a `z.object()`, `z.strictObject()`, or
 field wiring while letting you bring your own inputs, buttons, labels, and
 layout.
 
+[Read the documentation](https://lanc33llis.github.io/ozef/) · [Try the live form](https://lanc33llis.github.io/ozef/#try-a-form)
+
 ## Install
 
 ```bash
-npm i ozef zod jotai
+npm i ozef zod@^4.6.6 jotai@2
 ```
 
 Ozef expects React and React DOM 19.2+, Jotai 2, and Zod 4 to be installed

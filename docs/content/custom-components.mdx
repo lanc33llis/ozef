@@ -1,0 +1,71 @@
+---
+title: Custom components
+description: Connect your design system to Ozef through native props or a field controller.
+icon: Blocks
+---
+
+## Adapt a native input
+
+Pass a component to the factory's `Input` slot. Forward `inputProps` to
+the native control to keep the value, blur and change handlers wired up.
+Remove nonstandard props such as `label` before spreading.
+
+```tsx
+import ozef, { type OzefInputProps } from "ozef";
+import { z } from "zod";
+
+type Props = OzefInputProps & { label: string };
+
+function TextInput({ label, inputProps }: Props) {
+  const { label: _label, ...native } = inputProps;
+  return <label>{label}<input {...native} /></label>;
+}
+
+const Login = ozef({
+  schema: z.object({ email: z.email() }),
+  Input: TextInput,
+});
+
+<Login>
+  <Login.Field.Email label="Email" />
+  <Login.Error.Email />
+</Login>;
+```
+
+## Connect a controlled component
+
+For a shadcn Checkbox or another control that emits values directly,
+use `useField`. Connect the component's change callback to `setValue`
+and call `touch` on blur.
+
+```tsx
+function Newsletter() {
+  const field = Profile.useField("newsletter");
+  return (
+    <Checkbox
+      aria-label="Newsletter"
+      aria-invalid={field.invalid}
+      checked={field.value === true}
+      onCheckedChange={(next) => field.setValue(next === true)}
+      onBlur={field.touch}
+    />
+  );
+}
+```
+
+## Choose a slot
+
+| Factory option | What it renders |
+| --- | --- |
+| `Container` | The form wrapper. Forward native props, `onSubmit` and `onReset`. |
+| `Input` | A text, number or checkbox control. |
+| `InputRadio` | One radio item inside the group. |
+| `Select` | The entire select control. |
+| `Option` | One native option. |
+| `Textarea` | A multiline control in 0.6.0. |
+| `Error` | A visible error message. Forward the provided `id`. |
+| `Submit` | A button with `submitting` and `disabled` state. |
+
+Starting in 0.6.0, generated controls include visible error IDs in
+`aria-describedby`. Preserve that attribute alongside any hint IDs.
+For more adapters, see the [shadcn examples](https://github.com/lanc33llis/ozef#custom-components).

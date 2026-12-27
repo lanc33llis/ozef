@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), sans-serif;
+  --font-mono: var(--font-geist-mono), monospace;
+}
+
+:root {
+  --color-fd-primary: #067456;
+  --color-fd-primary-foreground: #fff;
+}
+.dark {
+  --color-fd-primary: #6ee7bd;
+  --color-fd-primary-foreground: #082a20;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 680;
+  font-size: 1.4rem;
+  letter-spacing: -0.045em;
+}
+.brand svg {
+  color: var(--color-fd-primary);
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.03em;
+}
+.demo {
+  border: 1px solid var(--color-fd-border);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-block: 1.25rem;
+  font-size: 0.875rem;
+}
+.demo-header,
+.demo-header span,
+.demo button,
+.demo-status,
+.demo-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.demo-header {
+  justify-content: space-between;
+  padding: 0.65rem 1.25rem;
+  font-size: 0.8rem;
+  font-weight: 550;
+  border-bottom: 1px solid var(--color-fd-border);
+  background-color: var(--color-fd-muted);
+}
+.demo-header i {
+  height: 7px;
+  width: 7px;
+  border-radius: 100%;
+  background: var(--color-fd-primary);
+  box-shadow: 0 0 0 4px
+    color-mix(in srgb, var(--color-fd-primary) 12%, transparent);
+}
+.demo button {
+  cursor: pointer;
+}
+.demo-header button,
+.demo-status {
+  color: var(--color-fd-muted-foreground);
+}
+.demo-header button:hover {
+  color: var(--color-fd-foreground);
+}
+.demo-body {
+  padding: 1.25rem;
+}
+.demo-body label {
+  font-weight: 550;
+}
+.demo-row {
+  margin-block: 0.5rem;
+  flex-wrap: wrap;
+}
+.demo-row input,
+.demo-row button {
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+}
+.demo-row input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  border: 1px solid var(--color-fd-border);
+}
+.demo-row input:focus {
+  outline: 2px solid var(--color-fd-primary);
+}
+.demo-row button {
+  font-weight: 600;
+  background: var(--color-fd-primary);
+  color: var(--color-fd-primary-foreground);
+}
+.demo-row button:hover {
+  opacity: 0.9;
+}
+.demo-status,
+.demo [role="alert"] {
+  font-size: 0.8rem;
+}
+.demo [role="alert"] {
+  color: light-dark(#ba2222, #ff9797);
+}
+.demo [role="alert"]:not(:empty) + .demo-status {
+  display: none;
+}

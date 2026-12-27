@@ -1,0 +1,56 @@
+---
+title: Supported schemas
+description: Match Zod 4 schemas to the controls Ozef generates.
+icon: ListTree
+---
+
+## Object schemas
+
+Start with `z.object()`, `z.strictObject()` or `z.looseObject()`.
+Use flat keys with the field types below. They can be wrapped in
+`.optional()`, `.nullable()` and `.default()`.
+
+| Schema | Default control |
+| --- | --- |
+| `z.string()`, `z.templateLiteral()` | Text input |
+| `z.number()` | Number input with `step="any"` |
+| `z.boolean()` | Checkbox |
+| `z.enum(["a", "b"])` | Radio group |
+| `z.union([z.literal("a"), z.literal("b")])` | Select |
+
+Number fields expose numbers. Clearing the input sets its value to
+`undefined`. See [Fields and choices](./fields.mdx) for option labels
+and control overrides.
+
+## String formats
+
+The same inference applies to chained validators such as `z.string().email()`.
+
+| Zod format | Input type |
+| --- | --- |
+| `z.email()` | `email` |
+| `z.url()`, `z.httpUrl()` | `url` |
+| `z.e164()` | `tel` |
+| `z.iso.date()` | `date` |
+| `z.iso.time()` | `time` with `step="any"` |
+
+Other string formats stay text inputs. For example, `z.iso.datetime()`
+expects a timezone suffix that a native datetime-local input cannot supply.
+
+## Transformations in 0.6.0
+
+Field helpers and initial values use Zod input types. Submission uses the
+parsed output. A number input can submit a string.
+
+```tsx
+const Model = ozef({
+  schema: z.object({ quantity: z.number().transform(String) }),
+});
+
+<Model initialValues={{ quantity: 2 }} onSubmit={({ quantity }) => {
+  console.log(quantity.toUpperCase());
+}}>
+  <Model.Field.Quantity aria-label="Quantity" />
+  <Model.Submit>Save</Model.Submit>
+</Model>;
+```

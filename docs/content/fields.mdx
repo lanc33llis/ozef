@@ -1,0 +1,84 @@
+---
+title: Fields and choices
+description: Connect controls to schema keys and choose how to display options.
+icon: TextCursorInput
+---
+
+## Name a field
+
+`<Form.Field name="email" />` and `<Form.Field.Email />` bind the same input.
+Use the name prop for dynamic keys. A key like `billing.email` represents one
+literal field name. Nested paths are unsupported.
+
+```tsx
+const Settings = ozef({
+  schema: z.object({
+    newsletter: z.boolean(),
+    size: z.enum(["small", "large"]),
+    color: z.union([z.literal("red"), z.literal("blue")]),
+  }),
+});
+```
+
+## Checkboxes
+
+Use a wrapping label or pair `htmlFor` with an input ID. An untouched required
+boolean submits `false`. To require a checked box, add a refinement such as
+`z.boolean().refine(Boolean, "Accept the terms")`.
+
+```tsx
+<label>
+  <Settings.Field.Newsletter /> Receive the newsletter
+</label>
+```
+
+## Radio groups
+
+An enum field groups radio buttons. Render a radio for each choice.
+
+```tsx
+<Settings.Field.Size aria-label="Size">
+  <label><Settings.Radio name="size" value="small" /> Small</label>
+  <label><Settings.Radio name="size" value="large" /> Large</label>
+</Settings.Field.Size>
+<Settings.Error.Size />
+```
+
+## Selects
+
+Use a union of string literals for a native select. When no initial value
+is set, Ozef picks up the first available native option.
+
+```tsx
+<label>
+  Color
+  <Settings.Field.Color>
+    <Settings.Option name="color" value="red">Red</Settings.Option>
+    <Settings.Option name="color" value="blue">Blue</Settings.Option>
+  </Settings.Field.Color>
+</label>
+```
+
+## Control overrides in 0.6.0
+
+[Version 0.6.0](./whats-new.mdx) adds explicit text input types, multiline
+fields and enum selects. Omit the select children for automatic options
+or supply `Form.Option` elements for custom labels.
+
+```tsx
+const Profile = ozef({
+  schema: z.object({
+    password: z.string().min(8),
+    bio: z.string().optional(),
+    size: z.enum(["small", "large"]),
+  }),
+});
+
+<Profile>
+  <Profile.Field.Password type="password" aria-label="Password" />
+  <Profile.Field.Bio as="textarea" rows={5} aria-label="Biography" />
+  <Profile.Field.Size as="select" aria-label="Size" />
+</Profile>;
+```
+
+Generated enum aliases such as `Profile.Field.Size.Small` still render radios.

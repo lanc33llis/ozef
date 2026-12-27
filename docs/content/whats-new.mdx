@@ -1,0 +1,28 @@
+---
+title: What's new
+description: Compare the published package with the changes on main.
+icon: GitBranch
+---
+
+## 0.6.0 · On main
+
+The [0.6.0 changes](https://github.com/lanc33llis/ozef/compare/v0.5.0...0ac1d87)
+are on the main branch awaiting publication. Examples marked 0.6.0 require
+that version or later.
+
+- [Validation timing](./validation.mdx) adds blur and submit modes, debouncing
+  and reuse of async checks for unchanged fields.
+- [Editing records](./editing.mdx) adds per-form initial values, bulk updates
+  and a way to accept a saved record as the new baseline.
+- [Control overrides](./fields.mdx) add password inputs, textareas and enum selects.
+- Late save helpers leave newer edits intact. Visible errors are linked to
+  controls through `aria-describedby`.
+- TypeScript distinguishes field inputs from parsed submit values. Field
+  readers can return `undefined`. Radio and option values must match the named field.
+
+## 0.5.0 · Published
+
+Each mounted form has independent state. Async refinements, field-specific
+subscriptions and dirty tracking are available in [ozef@0.5.0](https://www.npmjs.com/package/ozef/v/0.5.0).
+
+See the [repository tags](https://github.com/lanc33llis/ozef/tags) for older versions.

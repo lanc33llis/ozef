@@ -1,0 +1,64 @@
+---
+title: Getting started
+description: Ozef turns a Zod schema into a typed React form. You control the layout while Ozef manages values, errors and submission with Jotai.
+icon: Rocket
+---
+
+import { Example } from "../app/example";
+
+## Install
+
+In a React 19.2+ app, install Ozef with Zod 4 and Jotai 2.
+
+```bash
+npm install ozef zod@^4.6.6 jotai@2
+```
+
+## Try a form
+
+Enter an incomplete address and leave the field. Correct it and submit again.
+The example validates locally and sends no data.
+
+<Example />
+
+## Build it
+
+Create the form outside your component so React can reuse it across renders.
+The schema determines the field name, input type and the value passed to your submit handler.
+
+```tsx title="Signup.tsx"
+"use client";
+
+import ozef from "ozef";
+import { z } from "zod";
+
+const Signup = ozef({
+  schema: z.object({
+    email: z.email("Enter a valid email address."),
+  }),
+});
+
+export function SignupForm() {
+  return (
+    <Signup noValidate onSubmit={({ email }) => console.log(email)}>
+      <label htmlFor="email">Email address</label>
+      <Signup.Field name="email" id="email" />
+      <Signup.Error name="email" />
+      <Signup.Submit>Submit</Signup.Submit>
+      <button type="reset">Reset</button>
+    </Signup>
+  );
+}
+```
+
+`noValidate` lets Zod provide the messages instead of the browser's built-in
+validation popup. The submit handler only runs after the schema passes.
+
+## Where to go next
+
+- [Fields and choices](./fields.mdx) covers checkboxes, radio groups and selects.
+- [Validation](./validation.mdx) shows how to check two fields together or call an async service.
+- [Form hooks](./hooks.mdx) explains how to read values and track unsaved changes.
+
+The live example uses the published 0.5.0 package. See [What's new](./whats-new.mdx)
+for the 0.6.0 APIs on the main branch.

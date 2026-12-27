@@ -1,0 +1,56 @@
+---
+title: Form hooks
+description: Subscribe to one field or read the state of a mounted form.
+icon: Braces
+---
+
+## Form.useField(name)
+
+Call the hook inside a descendant of its form. This component subscribes
+only to the selected field.
+
+```tsx
+function Suggestion() {
+  const name = Profile.useField("name");
+  return (
+    <button type="button" onClick={() => name.setValue("Ada")}>
+      Replace {name.value || "name"} with Ada
+    </button>
+  );
+}
+```
+
+The controller exposes `name`, `value`, `error`, `invalid`, `hasError`,
+`required`, `touched`, `setValue(next)` and `touch()`. A missing value
+can be `undefined`. Use `Profile.Field.Name.useValue()` to read only the value.
+
+## Form.useForm()
+
+Use a separate toolbar or error summary for state that spans multiple fields.
+
+| Property | Meaning |
+| --- | --- |
+| `values` | Current editable values. |
+| `errors` | Messages keyed by field name or `submission`. |
+| `isDirty` | At least one value differs from the clean baseline. |
+| `dirtyFields` | A map of changed field names to `true`. |
+| `isValid` | Validation passed and no manual errors remain. |
+| `isValidating` | An async check or a 0.6.0 debounce timer is pending. |
+| `submitted` | A submit attempt occurred since reset. |
+| `submitting` | Submission is awaiting validation or the handler. |
+
+Use `setValue(name, value)`, `setError(name, message)` and `reset()` to
+modify the form. [Version 0.6.0](./whats-new.mdx) adds `setValues(partial)`,
+`reset(record)`, `clearError(name)` and `clearErrors()`.
+
+## Form.useReset()
+
+Returns the reset callback without subscribing to the whole form. See
+[Editing records](./editing.mdx) for baseline behavior.
+
+## Jotai and static helpers
+
+Read or write `Form.atom` with Jotai inside the intended form. Other
+application atoms keep their parent store. Static helpers such as
+`Profile.Field.Name.getValue()` and `.setValue()` require exactly one
+mounted instance. Use the hooks when editing multiple records.

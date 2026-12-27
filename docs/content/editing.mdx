@@ -1,0 +1,68 @@
+---
+title: Editing records
+description: Choose starting values, detect changes and reset a form after a save.
+icon: PencilLine
+---
+
+## Starting values
+
+Set a Zod default for a field or supply `defaults` to the factory. The
+factory value takes precedence on mount. Each form has independent state.
+
+```tsx
+const Profile = ozef({
+  schema: z.object({
+    name: z.string().min(2),
+    newsletter: z.boolean().default(false),
+  }),
+  defaults: { name: "Ada" },
+});
+```
+
+## Track changes
+
+Use a child component to read [form state](./hooks.mdx). Restoring the original
+value removes the field from `dirtyFields`.
+
+```tsx
+function Toolbar() {
+  const { isDirty, reset } = Profile.useForm();
+  return (
+    <button type="button" disabled={!isDirty} onClick={reset}>
+      Discard changes
+    </button>
+  );
+}
+```
+
+A native reset button, `form.reset()` and the callback from `Profile.useReset()`
+clear touched fields, errors and submission state. Without a record they clear
+explicit factory values and restore schema defaults and native selections.
+
+## Load a record in 0.6.0
+
+In [0.6.0](./whats-new.mdx), pass `initialValues` at mount to override the
+factory defaults for one instance. Later prop changes leave the draft intact.
+Use a new React key to switch users or call `reset(record)` explicitly.
+
+```tsx
+<Profile
+  key={user.id}
+  initialValues={{ name: user.name, newsletter: user.newsletter }}
+  onSubmit={async (values, utils) => {
+    const saved = await saveProfile(values);
+    utils.reset(saved);
+  }}
+>
+  <label>Name <Profile.Field.Name /></label>
+  <Profile.Error.Name />
+  <label><Profile.Field.Newsletter /> Newsletter</label>
+  <Toolbar />
+  <Profile.Submit>Save</Profile.Submit>
+</Profile>
+```
+
+`reset(saved)` replaces the clean baseline. Future resets return to the saved
+record. Omitted fields fall back to schema defaults and native selections.
+Use `form.setValues({ name: "Grace" })` to merge an edit while keeping the
+baseline. When transforming inputs, pass input values back to reset.
