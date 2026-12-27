@@ -28,29 +28,8 @@ export default function Layout({ children }: { children: ReactNode }) {
             nav={{
               title: (
                 <span className="brand">
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 32 32"
-                    width="29"
-                    height="29"
-                  >
-                    <path
-                      d="M17 4a12 12 0 1 0 11 12"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="5"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="m12 14 4 4L28 5"
-                      stroke="currentColor"
-                      strokeWidth="4.5"
-                      fill="none"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
                   Ozef
+                  <span className="brand-context">Docs</span>
                 </span>
               ),
             }}

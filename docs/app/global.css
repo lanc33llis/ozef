@@ -18,13 +18,35 @@
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  font-weight: 680;
-  font-size: 1.4rem;
-  letter-spacing: -0.045em;
+  gap: 0.5625rem;
+  font-size: 1.125rem;
+  font-weight: 580;
+  line-height: 1;
+  letter-spacing: -0.02em;
 }
-.brand svg {
-  color: var(--color-fd-primary);
+.brand::before {
+  content: "";
+  width: 1.375rem;
+  height: 1.375rem;
+  background: var(--color-fd-primary);
+  mask: url("./icon.svg") center / contain no-repeat;
+}
+.brand-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-inline-start: 0.125rem;
+  color: var(--color-fd-muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 450;
+  letter-spacing: normal;
+}
+.brand-context::before {
+  content: "";
+  height: 1rem;
+  border-inline-start: 1px solid currentColor;
+  opacity: 0.45;
+  transform: skewX(-16deg);
 }
 h1,
 h2,
