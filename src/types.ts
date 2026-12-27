@@ -1,6 +1,6 @@
 import type React from "react";
 import type { JSX } from "react";
-import type { z, ZodError, ZodObject } from "zod";
+import type { z, ZodObject } from "zod";
 
 export type OzefInputSchema = {
   [k: string]: z.ZodTypeAny;
@@ -11,12 +11,6 @@ export type ParsedData<T extends OzefInputSchema> = {
 };
 
 export type RawFormData = Record<string, unknown>;
-
-export type FormErrors<T extends OzefInputSchema> = Partial<
-  {
-    [key in keyof T]: ZodError | string;
-  } & { submission: string }
->;
 
 export interface OzefFieldController<Value = unknown> {
   name: string;

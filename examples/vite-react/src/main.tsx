@@ -8,11 +8,13 @@ type TextInputProps = OzefInputProps & {
 };
 
 function TextInput({ label, field, inputProps }: TextInputProps) {
+  const { label: _label, ...nativeProps } = inputProps;
+  if (nativeProps.type === "checkbox") return <input {...nativeProps} />;
   return (
     <label className="field">
       <span>{label}</span>
       <input
-        {...inputProps}
+        {...nativeProps}
         className={field?.invalid ? "control control-error" : "control"}
       />
       {field?.error ? <span className="error">{field.error}</span> : null}
@@ -22,18 +24,27 @@ function TextInput({ label, field, inputProps }: TextInputProps) {
 
 const ExampleForm = ozef({
   schema: z.object({
-    name: z.string().min(2, "Name is too short"),
+    name: z
+      .string()
+      .min(2, "Name is too short")
+      .refine(async (name) => {
+        // Simulate an availability check without sending input to a server.
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return name.toLowerCase() !== "admin";
+      }, "That name is reserved"),
     age: z.number().min(1, "Age is required"),
     plan: z.enum(["starter", "pro"]),
     color: z.union([z.literal("red"), z.literal("blue")]),
-    terms: z.boolean(),
+    terms: z
+      .boolean()
+      .default(false)
+      .refine(Boolean, "Accept the terms to continue"),
   }),
   defaults: {
     name: "Ada",
     age: 36,
     plan: "starter",
     color: "red",
-    terms: false,
   },
   Input: TextInput,
   Error: ({ error }) => <span className="error">{error}</span>,
@@ -42,6 +53,13 @@ const ExampleForm = ozef({
 function Toolbar() {
   const form = ExampleForm.useForm();
   const name = ExampleForm.useField("name");
+  const status = form.isValidating
+    ? "Checking…"
+    : form.submitting
+      ? "Saving…"
+      : form.isValid
+        ? "Ready to save"
+        : "Incomplete";
 
   return (
     <div className="toolbar">
@@ -51,7 +69,11 @@ function Toolbar() {
       <button type="button" onClick={form.reset}>
         Reset
       </button>
-      <span>{form.submitting ? "Saving" : "Ready"}</span>
+      <output>
+        {status}
+        {form.isDirty &&
+          ` · Changed: ${Object.keys(form.dirtyFields).join(", ")}`}
+      </output>
     </div>
   );
 }
@@ -61,18 +83,19 @@ function App() {
     <main>
       <h1>Ozef example</h1>
       <ExampleForm
-        onSubmit={async (data, utils) => {
-          if (!data.terms) {
-            utils.setError("terms", "Accept the terms to continue");
-            utils.setError("submission", "Please fix the form");
-            return;
-          }
-
+        onSubmit={async (data) => {
           await new Promise((resolve) => setTimeout(resolve, 300));
           window.alert(JSON.stringify(data, null, 2));
         }}
       >
-        <ExampleForm.Field name="name" label="Name" />
+        <ExampleForm.Field
+          name="name"
+          label="Name"
+          aria-describedby="name-hint"
+        />
+        <small id="name-hint">
+          Try “admin” to see an async validation error.
+        </small>
         <ExampleForm.Field name="age" label="Age" />
 
         <fieldset>
@@ -97,8 +120,7 @@ function App() {
         </label>
 
         <label className="check">
-          <ExampleForm.Field name="terms" />
-          I accept the terms
+          <ExampleForm.Field name="terms" />I accept the terms
         </label>
         <ExampleForm.Error name="terms" />
 

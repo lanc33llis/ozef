@@ -1,4 +1,4 @@
-import type { ZodError, ZodTypeAny } from "zod";
+import { core, type ZodTypeAny } from "zod";
 
 const getZodDef = (scheme: ZodTypeAny) =>
   ((scheme as any)._def ?? (scheme as any).def) as Record<string, any>;
@@ -74,7 +74,17 @@ export const getZodInputType = (scheme: ZodTypeAny) => {
   }
 };
 
-export const isRequired = (scheme: ZodTypeAny) => !scheme.isOptional();
+// isOptional() parses undefined, which can execute user refinements during render.
+export const isRequired = (scheme: ZodTypeAny) => !scheme._zod.optin;
+
+export const getSchemaDefault = (scheme: ZodTypeAny): unknown => {
+  const kind = getZodKind(scheme);
+  if (kind === "default") return getZodDef(scheme).defaultValue;
+  if (kind === "nullable" || kind === "optional") {
+    return getSchemaDefault(getZodDef(scheme).innerType);
+  }
+  return undefined;
+};
 
 export const parseFormValue = (scheme: ZodTypeAny, value: unknown) => {
   const type = getZodTypeName(scheme);
@@ -89,39 +99,44 @@ export const parseFormValue = (scheme: ZodTypeAny, value: unknown) => {
   return value;
 };
 
-export const getSubmissionErrors = (error: ZodError, shape: object) => {
-  const messages: Record<string, string> = Object.create(null);
-  for (const issue of error.issues) {
-    const [field] = issue.path;
-    const key =
-      typeof field === "string" && Object.hasOwn(shape, field)
-        ? field
-        : "submission";
-    messages[key] = messages[key]
-      ? `${messages[key]}, ${issue.message}`
-      : issue.message;
-  }
-  return messages;
-};
+export type ValidationResult =
+  | { success: true; data: unknown }
+  | { success: false; errors: Record<string, string> };
 
-export const getErrorMessage = (error: ZodError | string | undefined) => {
-  if (!error) {
-    return undefined;
-  }
+// Zod's synchronous parser throws after starting an async refinement. Running
+// once in async-capable mode keeps synchronous results immediate without
+// replaying a remote check when it returns a promise.
+export const validateSchema = (
+  schema: ZodTypeAny,
+  values: Record<string, unknown>,
+): ValidationResult | Promise<ValidationResult> => {
+  const context = { async: true };
+  const finish = (payload: core.ParsePayload): ValidationResult => {
+    if (!payload.issues.length) return { success: true, data: payload.value };
 
-  if (typeof error === "string" || error instanceof String) {
-    return error as string;
-  }
-
-  return ((error as any).issues ?? (error as any).errors)
-    .flatMap((e: { message: string }) => e.message)
-    .join(", ");
+    const errors: Record<string, string> = Object.create(null);
+    for (const raw of payload.issues) {
+      const issue = core.util.finalizeIssue(raw, context, core.config());
+      const [field] = issue.path;
+      const key =
+        typeof field === "string" && Object.hasOwn(values, field)
+          ? field
+          : "submission";
+      errors[key] = errors[key]
+        ? `${errors[key]}, ${issue.message}`
+        : issue.message;
+    }
+    return { success: false, errors };
+  };
+  const result = schema._zod.run({ value: values, issues: [] }, context);
+  return result instanceof Promise ? result.then(finish) : finish(result);
 };
 
 export const getEnumOptions = (scheme: ZodTypeAny) => {
   const def = getZodDef(scheme);
 
-  return ((scheme as any).options ?? Object.values(def.entries ?? {})) as string[];
+  return ((scheme as any).options ??
+    Object.values(def.entries ?? {})) as string[];
 };
 
 export const getUnionOptions = (scheme: ZodTypeAny) =>

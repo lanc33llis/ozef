@@ -44,10 +44,21 @@ derives field names, submitted data, defaults, and helpers from the schema.
   PascalCase aliases.
 - Use `Form.useField(name)` for composed field UIs and `Form.useForm()` for
   form-level controls. Keep these hooks inside descendants of the form.
+- Each mounted form has independent state. Field components, field errors,
+  `Form.useField(name)`, and generated `.useValue()` hooks subscribe to one
+  field. Keep `Form.atom` access inside the form. Static `.getValue()` and
+  `.setValue()` require a single mounted instance.
+- `Form.useForm()` exposes `isDirty`, `dirtyFields` (a map of changed keys to
+  `true`), `isValid`, and `isValidating`. Returning to the starting value
+  removes a dirty key. Validity is false while checks are pending or manual
+  errors are present.
 - Number inputs expose numbers through the hooks and use `undefined` when
   cleared. An untouched `z.boolean()` checkbox submits `false`. Use a
   refinement to require explicit consent. Optional fields and Zod defaults
   retain their schema behavior.
+- Explicit `defaults` override displayed Zod defaults on mount. Reset clears
+  explicit values, touched fields, errors, and submission status, restores
+  schema defaults, and starts with a clean form.
 
 Ozef infers these native input types from Zod 4 string formats:
 
@@ -155,10 +166,13 @@ when translating native props into a composite control.
 
 - Install Zod `^4.6.6`, React/React DOM `^19.2.0`, and Jotai `^2.4.2` alongside
   Ozef.
-- Ozef validates fields on change and the full object on submit. For synchronous
-  `.refine()` and `.superRefine()` checks, set `path: ["fieldName"]` to show the
-  error on that field. Issues without a matching field appear under
-  `<Form.Error name="submission" />`.
+- Ozef validates the object on mount, change, reset, and submit. Synchronous
+  and asynchronous `.refine()` and `.superRefine()` checks can use
+  `path: ["fieldName"]` to target a field. Other issues appear under
+  `<Form.Error name="submission" />` on submit.
+- Forward `onSubmit` and `onReset` through custom containers. Ozef waits for
+  validation and blocks duplicate submissions. Edits invalidate pending
+  validation results. Cache expensive remote checks in the application.
 - Import only from `ozef`; do not depend on internal files or `dist` paths.
 - When changing a form, test successful submission, invalid input behavior, and
   any custom component adapter contract.

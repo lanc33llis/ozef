@@ -1,6 +1,5 @@
-import React, { useEffect, useId } from "react";
-import { atom, useAtom } from "jotai";
-import type { ZodError } from "zod";
+import React, { useEffect, useId, useMemo, useState } from "react";
+import { Provider, useAtomValue, useStore } from "jotai";
 
 import {
   DefaultError,
@@ -10,12 +9,11 @@ import {
   DefaultSelect,
   DefaultSubmit,
 } from "./default-components";
+import { createFormState } from "./form-state";
 import { applyErrorClassName, stripInputMetaProps } from "./input-props";
 import {
   getEnumOptions,
-  getErrorMessage,
   getLiteralValue,
-  getSubmissionErrors,
   getUnionOptions,
   getZodInputType,
   getZodTypeName,
@@ -27,13 +25,11 @@ import type {
   CapitalizeKeys,
   CreateFormArgs,
   FormErrorComponentProps,
-  FormErrors,
   FormInputProps,
   FormOptionProps,
   FormProps,
   FormSelectProps,
   FormSubmitProps,
-  FormUtils,
   GenericChoiceProps,
   GenericErrorProps,
   GenericFieldProps,
@@ -41,7 +37,6 @@ import type {
   OzefFieldController,
   OzefInputSchema,
   ParsedData,
-  RawFormData,
   StringLiteralChoices,
 } from "./types";
 
@@ -74,107 +69,75 @@ function ozef<
   type SubmitProps = FormSubmitProps & SP;
   type CapitalizedKey = Capitalize<keyof T & string>;
 
-  const formAtom = atom<RawFormData>((defaults ?? {}) as RawFormData);
-  const errorsAtom = atom<FormErrors<T>>({});
-  const touchedAtom = atom<Partial<{ [key in keyof T]: boolean }>>({});
-  const submittedAtom = atom(false);
-  const submittingAtom = atom(false);
-
-  const keys = Object.keys(schema.shape) as (keyof T & string)[];
-
+  const {
+    keys,
+    createInstance,
+    scopeStore,
+    formAtom,
+    stateAtom,
+    actionsAtom,
+    submittingAtom,
+    fields,
+    submissionError,
+  } = createFormState(schema, defaults);
   const getScheme = (name: keyof T & string) => schema.shape[name]!;
+  const instances = new Set<ReturnType<typeof createInstance>>();
 
-  const validateField = (name: keyof T & string, value: unknown) => {
-    const scheme = getScheme(name);
+  function singleInstance() {
+    const [instance] = instances;
+    if (!instance)
+      throw new Error("Mount the form before accessing its fields");
+    if (instances.size > 1) {
+      throw new Error(
+        "Multiple forms are mounted. Use Form.useField inside the intended form.",
+      );
+    }
+    return instance;
+  }
 
-    return scheme.safeParse(parseFormValue(scheme, value));
-  };
-
-  const setFieldError = (
-    setErrors: React.Dispatch<React.SetStateAction<FormErrors<T>>>,
-    name: keyof T & string,
-    value: unknown,
-  ) => {
-    const result = validateField(name, value);
-
-    setErrors((prev) => ({
-      ...prev,
-      [name]: result.success ? undefined : result.error,
-    }));
-
-    return result;
-  };
-
-  const createUtils = (
-    setFormData: React.Dispatch<React.SetStateAction<RawFormData>>,
-    setErrors: React.Dispatch<React.SetStateAction<FormErrors<T>>>,
-    setTouched: React.Dispatch<
-      React.SetStateAction<Partial<{ [key in keyof T]: boolean }>>
-    >,
-    setSubmitting: React.Dispatch<React.SetStateAction<boolean>>,
-  ) =>
-    ({
-      reset: () => {
-        setFormData({});
-        setErrors({});
-        setTouched({});
-        setSubmitting(false);
-      },
-      setError: (key, error) => {
-        setErrors((prev) => ({ ...prev, [key]: error }));
-        if (key !== "submission") {
-          setTouched((prev) => ({ ...prev, [key]: true }));
-        }
-      },
-    }) as FormUtils<ParsedFormData>;
+  function useActions() {
+    const actions = useAtomValue(actionsAtom);
+    if (!actions)
+      throw new Error("Use Ozef fields and hooks inside their form");
+    return actions;
+  }
 
   const Form = (props: FormProps<ParsedFormData>) => {
-    const [formData, setFormData] = useAtom(formAtom);
-    const [, setErrors] = useAtom(errorsAtom);
-    const [, setTouched] = useAtom(touchedAtom);
-    const [, setSubmitted] = useAtom(submittedAtom);
-    const [submitting, setSubmitting] = useAtom(submittingAtom);
+    const [instance] = useState(createInstance);
+    const parent = useStore();
+    const store = useMemo(
+      () => scopeStore(instance.store, parent),
+      [instance, parent],
+    );
+    const submitting = useAtomValue(submittingAtom, { store });
+    useEffect(() => {
+      instances.add(instance);
+      const unmount = instance.mount();
+      return () => {
+        instances.delete(instance);
+        unmount();
+      };
+    }, [instance]);
 
     return (
-      <Container
-        {...props}
-        aria-busy={submitting}
-        aria-label={ariaLabel}
-        {...(Container === "form" && {
-          onSubmit: (e: React.FormEvent<HTMLFormElement>) => {
-            e.preventDefault();
-            setSubmitted(true);
-
-            const values: RawFormData = {};
-            const touched: Partial<Record<keyof T, boolean>> = {};
-            for (const key of keys) {
-              values[key] = parseFormValue(getScheme(key), formData[key]);
-              touched[key] = true;
+      <Provider store={store}>
+        <Container
+          {...props}
+          aria-busy={submitting}
+          aria-label={ariaLabel ?? props["aria-label"]}
+          onReset={(event: React.FormEvent<HTMLFormElement>) => {
+            props.onReset?.(event);
+            if (!event.defaultPrevented) {
+              event.preventDefault();
+              instance.actions.reset();
             }
-            setTouched(touched);
-            const result = schema.safeParse(values);
-
-            if (!result.success) {
-              setErrors(
-                getSubmissionErrors(result.error, schema.shape) as FormErrors<T>,
-              );
-              return;
-            }
-
-            setErrors({});
-            if (props.onSubmit) {
-              setSubmitting(true);
-
-              Promise.resolve(
-                props.onSubmit(
-                  result.data as ParsedFormData,
-                  createUtils(setFormData, setErrors, setTouched, setSubmitting),
-                ),
-              ).finally(() => setSubmitting(false));
-            }
-          },
-        })}
-      />
+          }}
+          onSubmit={(event: React.FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            instance.submit(props.onSubmit);
+          }}
+        />
+      </Provider>
     );
   };
 
@@ -183,31 +146,21 @@ function ozef<
   const useFieldState = <K extends keyof T & string>(
     name: K,
   ): OzefFieldController<ParsedFormData[K]> => {
-    const [formData, setFormData] = useAtom(formAtom);
-    const [errors, setErrors] = useAtom(errorsAtom);
-    const [touched, setTouched] = useAtom(touchedAtom);
-    const error = getErrorMessage(errors[name]);
-    const invalid = Boolean(error && touched[name]);
-
-    const touch = () => {
-      setTouched((prev) => ({ ...prev, [name]: true }));
-    };
-
-    const setValue = (value: ParsedFormData[K]) => {
-      setFormData((prev) => ({ ...prev, [name]: value }));
-      setFieldError(setErrors, name, value);
-    };
-
+    const actions = useActions();
+    const field = fields[name]!;
+    const value = useAtomValue(field.value);
+    const touched = useAtomValue(field.touched);
+    const error = useAtomValue(field.error);
     return {
       name,
-      value: formData[name] as ParsedFormData[K] | undefined,
-      error: invalid ? error : undefined,
-      invalid,
-      hasError: invalid,
-      touched: Boolean(touched[name]),
+      value: value as ParsedFormData[K] | undefined,
+      error,
+      invalid: Boolean(error),
+      hasError: Boolean(error),
+      touched,
       required: isRequired(getScheme(name)),
-      setValue,
-      touch,
+      setValue: (value) => actions.setValue(name, value),
+      touch: () => actions.touch(name),
     };
   };
 
@@ -369,57 +322,33 @@ function ozef<
   };
 
   const renderError = (name: (keyof T & string) | "submission", props: any) => {
-    const [errors] = useAtom(errorsAtom);
-    const [touched] = useAtom(touchedAtom);
-    const error = getErrorMessage(errors[name as keyof FormErrors<T>]);
-    const shouldShow =
-      name === "submission"
-        ? Boolean(error)
-        : Boolean(error && touched[name as keyof T]);
-
-    if (!shouldShow) {
-      return null;
-    }
-
+    const error = useAtomValue(
+      name === "submission" ? submissionError : fields[name]!.error,
+    );
+    if (!error) return null;
     const { name: _name, ...errorProps } = props;
-
     return <ErrorComponent {...(errorProps as ErrorProps)} error={error} />;
   };
 
   const GenericError = ({ name, ...props }: GenericErrorProps<T>) =>
     renderError(name, props);
 
-  const AllErrors = (props: ErrorProps) => {
-    const [errors] = useAtom(errorsAtom);
-    const [touched] = useAtom(touchedAtom);
-
-    return (
-      <>
-        {Object.entries(errors).map(([name, error]) => {
-          const message = getErrorMessage(error as ZodError | string);
-          const shouldShow =
-            name === "submission"
-              ? Boolean(message)
-              : Boolean(message && touched[name as keyof T]);
-
-          if (!shouldShow) {
-            return null;
-          }
-
-          return <ErrorComponent key={name} {...props} error={message} />;
-        })}
-      </>
-    );
-  };
+  const AllErrors = (props: ErrorProps) => (
+    <>
+      {[...keys, "submission" as const].map((name) => (
+        <GenericError {...props} key={name} name={name} />
+      ))}
+    </>
+  );
 
   const Field = GenericField as React.FC<GenericFieldProps<T>> &
     CapitalizeKeys<{
       [key in keyof T]: React.FC<FieldProps> &
         StringLiteralChoices<ParsedFormData[key]> & {
-        setValue: (value: ParsedFormData[key]) => void;
-        getValue: () => ParsedFormData[key];
-        useValue: () => ParsedFormData[key];
-      };
+          setValue: (value: ParsedFormData[key]) => void;
+          getValue: () => ParsedFormData[key];
+          useValue: () => ParsedFormData[key];
+        };
     }>;
   const ErrorNamespace = GenericError as React.FC<GenericErrorProps<T>> &
     CapitalizeKeys<{
@@ -452,6 +381,7 @@ function ozef<
     } else if (getZodTypeName(scheme) === "union") {
       FieldComponent = (props: FormSelectProps) => {
         const field = useFieldState(key);
+        const { initializeSelect } = useActions();
         const generatedId = useId();
         const selectProps = stripInputMetaProps(props);
         const id = selectProps.id ?? generatedId;
@@ -460,9 +390,9 @@ function ozef<
           const elem = document.getElementById(id) as HTMLSelectElement | null;
 
           if (field.value === undefined && elem?.value) {
-            field.setValue(elem.value as ParsedFormData[typeof key]);
+            initializeSelect(key, elem.value);
           }
-        }, [field.value, id]);
+        }, [field.value, id, initializeSelect]);
 
         const inputProps = {
           ...selectProps,
@@ -494,9 +424,9 @@ function ozef<
         const option = String(getLiteralValue(literal));
         const capitalizedOption = capitalized(option);
 
-        (FieldComponent as any)[capitalizedOption] = (props: FormOptionProps) => (
-          <GenericOption {...props} name={key} value={option} />
-        );
+        (FieldComponent as any)[capitalizedOption] = (
+          props: FormOptionProps,
+        ) => <GenericOption {...props} name={key} value={option} />;
       });
     } else if (getZodTypeName(scheme) === "boolean") {
       FieldComponent = (props: FieldProps) => {
@@ -536,10 +466,12 @@ function ozef<
     Field[capitalizedKey as CapitalizedKey] = FieldComponent as any;
     (Field[capitalizedKey as CapitalizedKey] as any).displayName =
       `Form.Field.${capitalizedKey}`;
-    (Field[capitalizedKey as CapitalizedKey] as any).useValue = () => {
-      const [formData] = useAtom(formAtom);
-      return formData[key];
-    };
+    Object.assign(FieldComponent, {
+      useValue: () => useAtomValue(fields[key]!.value),
+      getValue: () => singleInstance().read().values[key],
+      setValue: (value: ParsedFormData[typeof key]) =>
+        singleInstance().actions.setValue(key, value),
+    });
 
     errorComponents[key] = (props: ErrorProps) => renderError(key, props);
     ErrorNamespace[capitalizedKey as CapitalizedKey] = errorComponents[
@@ -548,18 +480,18 @@ function ozef<
   });
 
   const SubmitComponent: React.FC<SubmitProps> = ({ submitting, ...props }) => {
-      const [isSubmitting] = useAtom(submittingAtom);
+    const isSubmitting = useAtomValue(submittingAtom);
 
-      return (
-        <Submit
-          {...(props as SubmitProps)}
-          type="submit"
-          disabled={isSubmitting || props.disabled}
-          submitting={isSubmitting}
-          aria-disabled={props.disabled ?? false}
-          aria-busy={isSubmitting}
-        />
-      );
+    return (
+      <Submit
+        {...(props as SubmitProps)}
+        type="submit"
+        disabled={isSubmitting || props.disabled}
+        submitting={isSubmitting}
+        aria-disabled={isSubmitting || Boolean(props.disabled)}
+        aria-busy={isSubmitting}
+      />
+    );
   };
 
   Form.Event = {
@@ -569,60 +501,33 @@ function ozef<
   Form.Submit = Form.Event.Submit;
 
   Form.useField = useFieldState;
-  Form.useReset = () => {
-    const [, setFormData] = useAtom(formAtom);
-    const [, setErrors] = useAtom(errorsAtom);
-    const [, setTouched] = useAtom(touchedAtom);
-    const [, setSubmitting] = useAtom(submittingAtom);
-
-    return createUtils(setFormData, setErrors, setTouched, setSubmitting).reset;
-  };
+  Form.useReset = () => useActions().reset;
   Form.useForm = () => {
-    const [formData, setFormData] = useAtom(formAtom);
-    const [errors, setErrors] = useAtom(errorsAtom);
-    const [, setTouched] = useAtom(touchedAtom);
-    const [submitted] = useAtom(submittedAtom);
-    const [submitting, setSubmitting] = useAtom(submittingAtom);
-    const utils = createUtils(setFormData, setErrors, setTouched, setSubmitting);
-    const errorMessages = Object.fromEntries(
-      Object.entries(errors).flatMap(([key, error]) => {
-        const message = getErrorMessage(error as ZodError | string);
-        return message ? [[key, message]] : [];
-      }),
+    const state = useAtomValue(stateAtom);
+    const { reset, setError, setValue } = useActions();
+    const errors = Object.fromEntries(
+      Object.entries(state.errors).filter(
+        ([key]) =>
+          state.submitted || state.dirtyFields[key] || state.touched[key],
+      ),
     );
-
     return {
-      values: formData as Partial<ParsedFormData>,
-      errors: errorMessages as Partial<Record<keyof ParsedFormData | "submission", string>>,
-      submitted,
-      submitting,
-      reset: utils.reset,
-      setError: utils.setError,
-      setValue: <K extends keyof T & string>(name: K, value: ParsedFormData[K]) => {
-        setFormData((prev) => ({ ...prev, [name]: value }));
-        setFieldError(setErrors, name, value);
-      },
+      values: state.values as Partial<ParsedFormData>,
+      errors: errors as Partial<
+        Record<keyof ParsedFormData | "submission", string>
+      >,
+      submitted: state.submitted,
+      submitting: state.submitting,
+      isDirty: Object.keys(state.dirtyFields).length > 0,
+      dirtyFields: state.dirtyFields as Partial<
+        Record<keyof ParsedFormData, true>
+      >,
+      isValid: state.isValid,
+      isValidating: state.isValidating,
+      reset,
+      setError,
+      setValue,
     };
-  };
-
-  formAtom.onMount = (set) => {
-    keys.forEach((key) => {
-      const capitalizedKey = capitalized(key);
-      (Field[capitalizedKey as CapitalizedKey] as any).setValue = (
-        value: ParsedFormData[typeof key],
-      ) => {
-        set((prev) => ({ ...prev, [key]: value }));
-      };
-
-      (Field[capitalizedKey as CapitalizedKey] as any).getValue = () => {
-        let val = undefined;
-        set((prev) => {
-          val = prev[key];
-          return prev;
-        });
-        return val;
-      };
-    });
   };
 
   ErrorNamespace.Submission = (props: ErrorProps) =>

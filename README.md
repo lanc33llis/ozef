@@ -50,9 +50,10 @@ they are not part of the supported API yet.
 
 ## Validation and field values
 
-Ozef validates each field as you edit it. On submit, it parses the entire
-object, including synchronous `.refine()` and `.superRefine()` checks.
-Use a field path to show a cross-field error next to the relevant input.
+Ozef validates the full object on mount, edits, reset, and submit. Field and
+object schemas support synchronous and asynchronous `.refine()` and
+`.superRefine()` checks. Use a field path to show a cross-field error next
+to the relevant input.
 
 ```tsx
 const PasswordForm = ozef({
@@ -65,14 +66,47 @@ const PasswordForm = ozef({
 });
 ```
 
-`<PasswordForm.Error name="confirm" />` displays this error. Issues without
-a matching field appear under `<PasswordForm.Error name="submission" />`.
+`<PasswordForm.Error name="confirm" />` displays this error once the field is
+touched or the form is submitted. Issues without a matching field appear
+under `<PasswordForm.Error name="submission" />` on submit.
+
+For a username check, return a promise from the refinement.
+
+```tsx
+const Signup = ozef({
+  schema: z.object({
+    username: z.string().min(3).refine(
+      (name) => name.length < 3 || isUsernameAvailable(name),
+      "Username already taken",
+    ),
+  }),
+});
+
+function Availability() {
+  const { isValidating } = Signup.useForm();
+  return isValidating ? <span role="status">Checking…</span> : null;
+}
+```
+
+Ozef waits for validation before calling `onSubmit`. Editing a value while
+validation is pending cancels that submission attempt. Late results are
+ignored. Network requests already started by a refinement can still finish,
+so cache or debounce expensive checks in your application. An active save
+blocks duplicate submissions until the handler settles or the form resets.
+
+### Initial values and reset
 
 - Number inputs expose numbers through `useField()` and `useForm()`. Clearing
   a number input sets its value to `undefined`.
 - An untouched `z.boolean()` checkbox submits `false`. Optional fields and
   schema defaults keep their Zod behavior. To require consent, use
   `z.boolean().refine((accepted) => accepted, "Accept the terms")`.
+- Ozef displays Zod `.default()` values on mount. An explicit `defaults`
+  entry takes precedence. A native select without a value starts on its
+  first available option.
+- `form.reset()`, `Form.useReset()`, and native reset buttons clear edits,
+  explicit form values, touched fields, errors, and submission status. Zod
+  defaults and initial native selections become the new clean values.
 
 ## Basic Usage
 
@@ -669,6 +703,25 @@ existing custom inputs, but new components should prefer `field.invalid`,
 
 ## Hooks
 
+Each mounted form has independent values, errors, and submission state.
+Call hooks inside that form. Generated fields, individual errors,
+`Form.useField(name)`, and `Form.Field.Email.useValue()` subscribe to their own
+field. Use `Form.useForm()` in a separate toolbar or summary when you need
+updates across fields.
+
+| `Form.useForm()` property | Meaning |
+| --- | --- |
+| `isDirty` | At least one value differs from its initial or reset value. |
+| `dirtyFields` | A map such as `{ email: true }`. Restoring a value removes its key. |
+| `isValid` | The current schema check succeeded and there are no manual errors. False during validation. |
+| `isValidating` | An asynchronous check for the current values is pending. |
+| `submitted` | A submission has been attempted since the last reset. |
+| `submitting` | A submission is awaiting validation or the submit handler. |
+
+Read or update `Form.atom` inside the intended form. The static helpers
+`Form.Field.Email.getValue()` and `.setValue()` require exactly one mounted
+instance. With multiple instances, use `Form.useField("email")` instead.
+
 Use `Form.useField(name)` when composing custom field UI:
 
 ```tsx
@@ -707,6 +760,11 @@ function FormToolbar() {
 ```
 
 ## Submit Errors
+
+A custom `Container` should forward `onSubmit`, `onReset`, and native props
+to its underlying `<form>`. Ozef supplies the same validation and submission
+handling to custom and native forms. If validation throws or a save rejects,
+Ozef releases the submit lock and displays a generic submission error.
 
 `onSubmit` receives utility helpers. Use `setError` for server-side errors:
 

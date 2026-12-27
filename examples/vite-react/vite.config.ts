@@ -4,6 +4,6 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    dedupe: ["jotai", "react", "react-dom"],
+    dedupe: ["jotai", "react", "react-dom", "zod"],
   },
 });
