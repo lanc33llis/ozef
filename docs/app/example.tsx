@@ -55,13 +55,12 @@ export function Example() {
           <Signup.Field.Email
             id="signup-email"
             placeholder="ada@example.com"
-            aria-describedby="signup-error"
           />
           <Signup.Submit>
             Submit <ArrowRight size={16} />
           </Signup.Submit>
         </div>
-        <div id="signup-error" role="alert">
+        <div role="alert">
           <Signup.Error.Email />
         </div>
         <Status saved={saved} />
