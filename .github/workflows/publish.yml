@@ -1,0 +1,126 @@
+name: Publish to npm
+
+# npm trusted publisher: lanc33llis/ozef, publish.yml, no environment.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact version (e.g. 0.5.0 or 0.6.0-rc.1). Leave blank to bump patch."
+        type: string
+        required: false
+
+concurrency:
+  group: publish-ozef
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Choose the release version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          bun - <<'JS'
+          import { appendFileSync } from "node:fs";
+          const pkg = await Bun.file("package.json").json();
+          const registry = await Bun.$`npm view ozef versions dist-tags --json`.json();
+          const latest = registry["dist-tags"].latest;
+          let version = process.env.REQUESTED.trim().replace(/^v(?=\d)/, "");
+
+          // Only the packed manifest changes. Include npm in the baseline so
+          // consecutive automatic releases work without version commits.
+          if (!version) {
+            const base = Bun.semver.order(pkg.version, latest) > 0 ? pkg.version : latest;
+            const [major, minor, patch] = base.split("-")[0].split(".");
+            version = [major, minor, Number(patch) + 1].join(".");
+          }
+
+          const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?$/.exec(version);
+          if (!match || match[4]?.split(".").some(id => /^0\d+$/.test(id))) {
+            throw new Error("Supply a version like 0.5.0 or 0.6.0-rc.1");
+          }
+          if (registry.versions.includes(version) || Bun.semver.order(version, latest) <= 0) {
+            throw new Error(`Choose an unpublished version above ${latest}`);
+          }
+
+          pkg.version = version;
+          await Bun.write("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          const channel = match[4] ? "next" : "latest";
+          console.log(`Preparing ozef@${version} (${channel})`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nchannel=${channel}\n`);
+          JS
+      - run: bun install --frozen-lockfile
+      - run: bun run prepublishOnly
+      - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ozef
+          path: ozef-${{ steps.version.outputs.version }}.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ozef
+      - name: Confirm main is current and the tag is available
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::main has moved. Start a new run on main."
+            exit 1
+          fi
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+          if grep -Fxq "refs/tags/v$VERSION" <<< "$refs"; then
+            echo "::error::Tag v$VERSION already exists."
+            exit 1
+          fi
+      - name: Publish the verified tarball using npm trusted publishing
+        run: npm publish "./ozef-$VERSION.tgz" --tag "$CHANNEL" --access public --provenance --ignore-scripts
+
+  # A failed tag push can be retried without publishing the package again.
+  tag:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA"
