@@ -1,4 +1,4 @@
-import { core, type ZodTypeAny } from "zod";
+import { core, type ZodObject, type ZodTypeAny } from "zod";
 
 const getZodDef = (scheme: ZodTypeAny) =>
   ((scheme as any)._def ?? (scheme as any).def) as Record<string, any>;
@@ -20,10 +20,11 @@ export const unwrapZodType = (scheme: ZodTypeAny): ZodTypeAny => {
   while (
     getZodKind(current) === "optional" ||
     getZodKind(current) === "nullable" ||
-    getZodKind(current) === "default"
+    getZodKind(current) === "default" ||
+    getZodKind(current) === "pipe"
   ) {
     const def = getZodDef(current);
-    current = def.innerType ?? def.schema;
+    current = def.in ?? def.innerType ?? def.schema;
   }
 
   return current;
@@ -80,6 +81,7 @@ export const isRequired = (scheme: ZodTypeAny) => !scheme._zod.optin;
 export const getSchemaDefault = (scheme: ZodTypeAny): unknown => {
   const kind = getZodKind(scheme);
   if (kind === "default") return getZodDef(scheme).defaultValue;
+  if (kind === "pipe") return getSchemaDefault(getZodDef(scheme).in);
   if (kind === "nullable" || kind === "optional") {
     return getSchemaDefault(getZodDef(scheme).innerType);
   }
@@ -103,14 +105,96 @@ export type ValidationResult =
   | { success: true; data: unknown }
   | { success: false; errors: Record<string, string> };
 
+// Zod prefixes issue paths in place when merging a field into its object.
+// Give each concurrent parse its own issues, including the first reader.
+function copyIssues(payload: core.ParsePayload): core.ParsePayload {
+  if (!payload.issues.length) return payload;
+  return {
+    ...payload,
+    issues: payload.issues.map((issue) => ({
+      ...issue,
+      path: issue.path?.slice(),
+    })),
+  };
+}
+
+interface ValidationContext extends core.ParseContextInternal {
+  refresh?: boolean;
+  reusedSettled?: boolean;
+}
+
+function cacheAsyncField(field: ZodTypeAny) {
+  const local = field.clone();
+  let last:
+    | { input: unknown; result: core.ParsePayload | Promise<core.ParsePayload> }
+    | undefined;
+  local._zod.run = (payload, context: ValidationContext) => {
+    const input = payload.value;
+    if (last && Object.is(input, last.input)) {
+      const { result } = last;
+      if (result instanceof Promise) return result.then(copyIssues);
+      if (!context.refresh) {
+        context.reusedSettled = true;
+        return copyIssues(result);
+      }
+    }
+    last = undefined;
+    const result = field._zod.run(payload, context);
+    if (!(result instanceof Promise)) return result;
+    last = { input, result };
+    void result.then(
+      (settled) => {
+        if (last?.result === result) last.result = settled;
+      },
+      () => {
+        if (last?.result === result) last = undefined;
+      },
+    );
+    return result.then(copyIssues);
+  };
+  return local;
+}
+
+const primitiveKinds = new Set([
+  "string",
+  "number",
+  "boolean",
+  "enum",
+  "template_literal",
+]);
+
+// Keep one async result per field per form. The object still sees every edit
+// so cross-field checks always run on the complete, current parsed values.
+export function createValidator(schema: ZodObject<Record<string, ZodTypeAny>>) {
+  let shape: Record<string, ZodTypeAny> | undefined;
+  for (const [key, field] of Object.entries(schema.shape)) {
+    // Native constraints on primitive inputs never return a promise.
+    if (
+      primitiveKinds.has(field.type) &&
+      !field.def.checks?.some((check) => check._zod.def.check === "custom")
+    )
+      continue;
+    shape ??= { ...schema.shape };
+    shape[key] = cacheAsyncField(field);
+  }
+  const local = shape ? schema.clone({ ...schema.def, shape }) : schema;
+  let context: ValidationContext;
+  function validate(values: Record<string, unknown>, refresh = false) {
+    context = { async: true, refresh };
+    return validateSchema(local, values, context);
+  }
+  validate.reusedSettled = () => Boolean(context?.reusedSettled);
+  return validate;
+}
+
 // Zod's synchronous parser throws after starting an async refinement. Running
 // once in async-capable mode keeps synchronous results immediate without
 // replaying a remote check when it returns a promise.
-export const validateSchema = (
+const validateSchema = (
   schema: ZodTypeAny,
   values: Record<string, unknown>,
+  context: ValidationContext,
 ): ValidationResult | Promise<ValidationResult> => {
-  const context = { async: true };
   const finish = (payload: core.ParsePayload): ValidationResult => {
     if (!payload.issues.length) return { success: true, data: payload.value };
 

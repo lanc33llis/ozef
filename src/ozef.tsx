@@ -8,6 +8,7 @@ import {
   DefaultOption,
   DefaultSelect,
   DefaultSubmit,
+  DefaultTextarea,
 } from "./default-components";
 import { createFormState } from "./form-state";
 import { applyErrorClassName, stripInputMetaProps } from "./input-props";
@@ -23,17 +24,21 @@ import {
 } from "./schema";
 import type {
   CapitalizeKeys,
+  Choices,
   CreateFormArgs,
+  FieldControlProps,
   FormErrorComponentProps,
   FormInputProps,
   FormOptionProps,
   FormProps,
   FormSelectProps,
   FormSubmitProps,
+  FormTextareaProps,
   GenericChoiceProps,
   GenericErrorProps,
   GenericFieldProps,
   GenericOptionProps,
+  InputData,
   OzefFieldController,
   OzefInputSchema,
   ParsedData,
@@ -57,12 +62,16 @@ function ozef<
   >,
   InputRadio = DefaultInputRadio as React.FC<FormInputProps & RP>,
   Select = DefaultSelect,
+  Textarea = DefaultTextarea,
   Option = DefaultOption,
   Submit = DefaultSubmit as React.FC<FormSubmitProps & SP>,
   ariaLabel,
   defaults,
+  validateOn,
+  revalidateOn,
+  debounceMs,
 }: CreateFormArgs<T, IP, EP, SP, RP>) {
-  type ParsedFormData = ParsedData<T>;
+  type FieldData = InputData<T>;
   type FieldProps = FormInputProps & IP;
   type RadioProps = FormInputProps & RP;
   type ErrorProps = FormErrorComponentProps & EP;
@@ -79,7 +88,11 @@ function ozef<
     submittingAtom,
     fields,
     submissionError,
-  } = createFormState(schema, defaults);
+  } = createFormState(schema, defaults, {
+    validateOn,
+    revalidateOn,
+    debounceMs,
+  });
   const getScheme = (name: keyof T & string) => schema.shape[name]!;
   const instances = new Set<ReturnType<typeof createInstance>>();
 
@@ -102,8 +115,11 @@ function ozef<
     return actions;
   }
 
-  const Form = (props: FormProps<ParsedFormData>) => {
-    const [instance] = useState(createInstance);
+  const Form = ({
+    initialValues,
+    ...props
+  }: FormProps<ParsedData<T>, FieldData>) => {
+    const [instance] = useState(() => createInstance(initialValues));
     const parent = useStore();
     const store = useMemo(
       () => scopeStore(instance.store, parent),
@@ -145,7 +161,7 @@ function ozef<
 
   const useFieldState = <K extends keyof T & string>(
     name: K,
-  ): OzefFieldController<ParsedFormData[K]> => {
+  ): OzefFieldController<FieldData[K]> => {
     const actions = useActions();
     const field = fields[name]!;
     const value = useAtomValue(field.value);
@@ -153,7 +169,7 @@ function ozef<
     const error = useAtomValue(field.error);
     return {
       name,
-      value: value as ParsedFormData[K] | undefined,
+      value: value as FieldData[K] | undefined,
       error,
       invalid: Boolean(error),
       hasError: Boolean(error),
@@ -165,7 +181,7 @@ function ozef<
   };
 
   const getInputMetadata = <K extends keyof T & string>(
-    field: OzefFieldController<ParsedFormData[K]>,
+    field: OzefFieldController<FieldData[K]>,
     inputProps: any,
   ) => ({
     errorful: field.invalid,
@@ -176,13 +192,21 @@ function ozef<
     inputProps,
   });
 
-  const createTextLikeInputProps = <K extends keyof T & string>(
+  function useDescription(name: keyof T & string, description?: string) {
+    const ids = useAtomValue(fields[name]!.errorIds);
+    if (!ids.length) return description;
+    return [...new Set([...(description?.split(/\s+/) ?? []), ...ids])].join(
+      " ",
+    );
+  }
+
+  const useTextLikeInputProps = <K extends keyof T & string>(
     name: K,
-    field: OzefFieldController<ParsedFormData[K]>,
+    field: OzefFieldController<FieldData[K]>,
     props: FieldProps,
   ) => {
     const scheme = getScheme(name);
-    const type = getZodInputType(scheme);
+    const type = props.type ?? getZodInputType(scheme);
     const errorClassName = props.errorClassName;
     const inputProps = stripInputMetaProps(props);
 
@@ -199,12 +223,13 @@ function ozef<
         errorClassName,
         field.invalid,
       ),
+      "aria-describedby": useDescription(name, inputProps["aria-describedby"]),
       "aria-disabled": inputProps.disabled ?? false,
       "aria-invalid": field.invalid,
       "aria-required": field.required,
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = parseFormValue(scheme, e.target.value);
-        field.setValue(value as ParsedFormData[K]);
+        field.setValue(value as FieldData[K]);
         props.onChange?.(e);
       },
       onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
@@ -214,9 +239,9 @@ function ozef<
     };
   };
 
-  const createCheckboxInputProps = <K extends keyof T & string>(
+  const useCheckboxInputProps = <K extends keyof T & string>(
     name: K,
-    field: OzefFieldController<ParsedFormData[K]>,
+    field: OzefFieldController<FieldData[K]>,
     props: FieldProps,
   ) => {
     const errorClassName = props.errorClassName;
@@ -235,11 +260,12 @@ function ozef<
         field.invalid,
       ),
       "aria-checked": Boolean(field.value),
+      "aria-describedby": useDescription(name, inputProps["aria-describedby"]),
       "aria-disabled": inputProps.disabled ?? false,
       "aria-invalid": field.invalid,
       "aria-required": field.required,
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-        field.setValue(!field.value as ParsedFormData[K]);
+        field.setValue(!field.value as FieldData[K]);
         props.onChange?.(e);
       },
       onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
@@ -284,11 +310,12 @@ function ozef<
         field.invalid,
       ),
       "aria-checked": checked,
+      "aria-describedby": useDescription(name, radioProps["aria-describedby"]),
       "aria-disabled": radioProps.disabled ?? false,
       "aria-invalid": field.invalid,
       "aria-required": field.required,
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-        field.setValue(value as ParsedFormData[typeof name]);
+        field.setValue(value as FieldData[typeof name]);
         props.onChange?.(e);
       },
       onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
@@ -325,9 +352,23 @@ function ozef<
     const error = useAtomValue(
       name === "submission" ? submissionError : fields[name]!.error,
     );
+    const generatedId = useId();
+    const { name: _name, id = generatedId, ...errorProps } = props;
+    const store = useStore();
+    const ids = name === "submission" ? undefined : fields[name]!.errorIds;
+    const visible = Boolean(error);
+    // Register only rendered errors. A field can have both inline and summary
+    // messages, or no separate error element when using a custom input.
+    useEffect(() => {
+      if (!visible || !ids) return;
+      store.set(ids, (current) => [...current, id]);
+      return () =>
+        store.set(ids, (current) => current.filter((item) => item !== id));
+    }, [id, ids, store, visible]);
     if (!error) return null;
-    const { name: _name, ...errorProps } = props;
-    return <ErrorComponent {...(errorProps as ErrorProps)} error={error} />;
+    return (
+      <ErrorComponent {...(errorProps as ErrorProps)} id={id} error={error} />
+    );
   };
 
   const GenericError = ({ name, ...props }: GenericErrorProps<T>) =>
@@ -343,11 +384,11 @@ function ozef<
 
   const Field = GenericField as React.FC<GenericFieldProps<T>> &
     CapitalizeKeys<{
-      [key in keyof T]: React.FC<FieldProps> &
-        StringLiteralChoices<ParsedFormData[key]> & {
-          setValue: (value: ParsedFormData[key]) => void;
-          getValue: () => ParsedFormData[key];
-          useValue: () => ParsedFormData[key];
+      [key in keyof T]: React.FC<FieldControlProps<IP, T[key]>> &
+        StringLiteralChoices<T[key]> & {
+          setValue: (value: FieldData[key]) => void;
+          getValue: () => FieldData[key] | undefined;
+          useValue: () => FieldData[key] | undefined;
         };
     }>;
   const ErrorNamespace = GenericError as React.FC<GenericErrorProps<T>> &
@@ -357,8 +398,8 @@ function ozef<
 
   Form.Field = Field;
   Form.Error = ErrorNamespace;
-  Form.Radio = GenericRadio as React.FC<GenericChoiceProps<T, RP>>;
-  Form.Option = GenericOption;
+  Form.Radio = GenericRadio as React.FC<GenericChoiceProps<T, RP> & Choices<T>>;
+  Form.Option = GenericOption as React.FC<GenericOptionProps<T> & Choices<T>>;
   Form.Errors = AllErrors;
 
   keys.forEach((key) => {
@@ -367,19 +408,16 @@ function ozef<
     const capitalizedKey = capitalized(key);
     let FieldComponent: React.FC<any>;
 
-    if (getZodTypeName(scheme) === "enum") {
-      FieldComponent = (props: React.ComponentProps<"div">) => (
-        <div {...props} role="radiogroup" />
-      );
+    const kind = getZodTypeName(scheme);
+    if (kind === "enum" || kind === "union") {
+      const options =
+        kind === "enum"
+          ? getEnumOptions(unwrappedScheme)
+          : getUnionOptions(unwrappedScheme).map((literal) =>
+              String(getLiteralValue(literal)),
+            );
 
-      getEnumOptions(unwrappedScheme).forEach((option: string) => {
-        const capitalizedOption = capitalized(option);
-        (FieldComponent as any)[capitalizedOption] = (props: RadioProps) => (
-          <GenericRadio name={key} value={option} {...props} />
-        );
-      });
-    } else if (getZodTypeName(scheme) === "union") {
-      FieldComponent = (props: FormSelectProps) => {
+      const SelectField = (props: FormSelectProps) => {
         const field = useFieldState(key);
         const { initializeSelect } = useActions();
         const generatedId = useId();
@@ -396,6 +434,20 @@ function ozef<
 
         const inputProps = {
           ...selectProps,
+          children:
+            selectProps.children ??
+            options.map((value) => (
+              <GenericOption key={value} name={key} value={value} />
+            )),
+          className: applyErrorClassName(
+            selectProps.className,
+            props.errorClassName,
+            field.invalid,
+          ),
+          "aria-describedby": useDescription(
+            key,
+            selectProps["aria-describedby"],
+          ),
           id,
           name: key,
           value: field.value ?? "",
@@ -403,7 +455,7 @@ function ozef<
           "aria-invalid": field.invalid,
           "aria-required": field.required,
           onChange: (e: React.ChangeEvent<HTMLSelectElement>) => {
-            field.setValue(e.target.value as ParsedFormData[typeof key]);
+            field.setValue(e.target.value as FieldData[typeof key]);
             props.onChange?.(e);
           },
           onBlur: (e: React.FocusEvent<HTMLSelectElement>) => {
@@ -420,18 +472,34 @@ function ozef<
         );
       };
 
-      getUnionOptions(unwrappedScheme).forEach((literal) => {
-        const option = String(getLiteralValue(literal));
-        const capitalizedOption = capitalized(option);
+      const RadioGroup = (props: React.ComponentProps<"div">) => (
+        <div
+          {...props}
+          role="radiogroup"
+          aria-describedby={useDescription(key, props["aria-describedby"])}
+        />
+      );
+      FieldComponent = ({ as, ...props }) =>
+        kind === "union" || as === "select" ? (
+          <SelectField {...props} />
+        ) : (
+          <RadioGroup {...props} />
+        );
 
-        (FieldComponent as any)[capitalizedOption] = (
-          props: FormOptionProps,
-        ) => <GenericOption {...props} name={key} value={option} />;
+      options.forEach((option) => {
+        (FieldComponent as any)[capitalized(option)] =
+          kind === "enum"
+            ? (props: RadioProps) => (
+                <GenericRadio name={key} value={option} {...props} />
+              )
+            : (props: FormOptionProps) => (
+                <GenericOption {...props} name={key} value={option} />
+              );
       });
-    } else if (getZodTypeName(scheme) === "boolean") {
+    } else if (kind === "boolean") {
       FieldComponent = (props: FieldProps) => {
         const field = useFieldState(key);
-        const inputProps = createCheckboxInputProps(
+        const inputProps = useCheckboxInputProps(
           key,
           field,
           props as FieldProps,
@@ -445,13 +513,23 @@ function ozef<
         );
       };
     } else {
-      FieldComponent = (props: FieldProps) => {
+      FieldComponent = ({ as, ...props }) => {
         const field = useFieldState(key);
-        const inputProps = createTextLikeInputProps(
+        const inputProps = useTextLikeInputProps(
           key,
           field,
           props as FieldProps,
         );
+
+        if (as === "textarea") {
+          const { type: _type, step: _step, ...textareaProps } = inputProps;
+          return (
+            <Textarea
+              {...(textareaProps as FormTextareaProps)}
+              {...getInputMetadata(field, textareaProps)}
+            />
+          );
+        }
 
         return (
           <Input
@@ -469,7 +547,7 @@ function ozef<
     Object.assign(FieldComponent, {
       useValue: () => useAtomValue(fields[key]!.value),
       getValue: () => singleInstance().read().values[key],
-      setValue: (value: ParsedFormData[typeof key]) =>
+      setValue: (value: FieldData[typeof key]) =>
         singleInstance().actions.setValue(key, value),
     });
 
@@ -504,7 +582,8 @@ function ozef<
   Form.useReset = () => useActions().reset;
   Form.useForm = () => {
     const state = useAtomValue(stateAtom);
-    const { reset, setError, setValue } = useActions();
+    const { reset, setError, setValue, setValues, clearError, clearErrors } =
+      useActions();
     const errors = Object.fromEntries(
       Object.entries(state.errors).filter(
         ([key]) =>
@@ -512,21 +591,20 @@ function ozef<
       ),
     );
     return {
-      values: state.values as Partial<ParsedFormData>,
-      errors: errors as Partial<
-        Record<keyof ParsedFormData | "submission", string>
-      >,
+      values: state.values as Partial<FieldData>,
+      errors: errors as Partial<Record<keyof FieldData | "submission", string>>,
       submitted: state.submitted,
       submitting: state.submitting,
       isDirty: Object.keys(state.dirtyFields).length > 0,
-      dirtyFields: state.dirtyFields as Partial<
-        Record<keyof ParsedFormData, true>
-      >,
+      dirtyFields: state.dirtyFields as Partial<Record<keyof FieldData, true>>,
       isValid: state.isValid,
       isValidating: state.isValidating,
       reset,
       setError,
       setValue,
+      setValues,
+      clearError,
+      clearErrors,
     };
   };
 

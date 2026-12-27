@@ -929,7 +929,7 @@ test("imperative field helpers set and read values after mount", async () => {
         onClick={() =>
           screen
             .getByTestId("read-value")
-            .setAttribute("data-value", Form.Field.Name.getValue())
+            .setAttribute("data-value", Form.Field.Name.getValue() ?? "")
         }
       >
         Read

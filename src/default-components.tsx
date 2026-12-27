@@ -6,6 +6,7 @@ import type {
   FormOptionProps,
   FormSelectProps,
   FormSubmitProps,
+  FormTextareaProps,
 } from "./types";
 
 export const DefaultInput: React.FC<FormInputProps> = ({
@@ -31,6 +32,10 @@ export const DefaultInputRadio: React.FC<FormInputProps> = ({
   inputProps,
   ...props
 }) => <input {...props} type="radio" />;
+
+export const DefaultTextarea: React.FC<FormTextareaProps> = ({
+  inputProps,
+}) => <textarea {...inputProps} />;
 
 export const DefaultSelect: React.FC<FormSelectProps> = ({
   errorful,

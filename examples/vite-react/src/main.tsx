@@ -1,6 +1,7 @@
-import { createRoot } from "react-dom/client";
 import ozef, { type OzefInputProps } from "ozef";
+import { createRoot } from "react-dom/client";
 import { z } from "zod";
+
 import "./styles.css";
 
 type TextInputProps = OzefInputProps & {
@@ -17,7 +18,6 @@ function TextInput({ label, field, inputProps }: TextInputProps) {
         {...nativeProps}
         className={field?.invalid ? "control control-error" : "control"}
       />
-      {field?.error ? <span className="error">{field.error}</span> : null}
     </label>
   );
 }
@@ -34,20 +34,20 @@ const ExampleForm = ozef({
       }, "That name is reserved"),
     age: z.number().min(1, "Age is required"),
     plan: z.enum(["starter", "pro"]),
-    color: z.union([z.literal("red"), z.literal("blue")]),
+    color: z.enum(["red", "blue"]),
+    bio: z.string().max(160, "Use 160 characters or fewer."),
     terms: z
       .boolean()
       .default(false)
       .refine(Boolean, "Accept the terms to continue"),
   }),
-  defaults: {
-    name: "Ada",
-    age: 36,
-    plan: "starter",
-    color: "red",
-  },
+  debounceMs: 300,
   Input: TextInput,
-  Error: ({ error }) => <span className="error">{error}</span>,
+  Error: ({ error, id }) => (
+    <span id={id} className="error">
+      {error}
+    </span>
+  ),
 });
 
 function Toolbar() {
@@ -81,11 +81,19 @@ function Toolbar() {
 function App() {
   return (
     <main>
-      <h1>Ozef example</h1>
+      <h1>Edit profile</h1>
       <ExampleForm
-        onSubmit={async (data) => {
+        initialValues={{
+          name: "Ada",
+          age: 36,
+          plan: "starter",
+          color: "red",
+          bio: "I write about mathematics.",
+        }}
+        onSubmit={async (data, utils) => {
           await new Promise((resolve) => setTimeout(resolve, 300));
-          window.alert(JSON.stringify(data, null, 2));
+          // Simulate saving the profile and accepting it as the new baseline.
+          utils.reset(data);
         }}
       >
         <ExampleForm.Field
@@ -93,10 +101,17 @@ function App() {
           label="Name"
           aria-describedby="name-hint"
         />
+        <ExampleForm.Error name="name" />
         <small id="name-hint">
           Try “admin” to see an async validation error.
         </small>
         <ExampleForm.Field name="age" label="Age" />
+        <ExampleForm.Error name="age" />
+        <label className="field">
+          <span>About me</span>
+          <ExampleForm.Field.Bio as="textarea" rows={3} className="control" />
+        </label>
+        <ExampleForm.Error.Bio />
 
         <fieldset>
           <legend>Plan</legend>
@@ -113,10 +128,7 @@ function App() {
 
         <label className="field">
           <span>Theme color</span>
-          <ExampleForm.Field name="color" className="control">
-            <ExampleForm.Option name="color" value="red" />
-            <ExampleForm.Option name="color" value="blue" />
-          </ExampleForm.Field>
+          <ExampleForm.Field.Color as="select" className="control" />
         </label>
 
         <label className="check">

@@ -39,9 +39,13 @@ derives field names, submitted data, defaults, and helpers from the schema.
   `<Form.Error name="fieldName" />`; these work with every schema key.
 - PascalCase members such as `<Form.Field.Email />` and
   `<Form.Error.Email />` are convenience aliases for simple static keys.
-- Use `z.enum()` for radio groups and a union of string literals for native
-  selects. Render choices with `Form.Radio`/`Form.Option` or their generated
-  PascalCase aliases.
+- Use `z.enum()` for radio groups or add `as="select"` for a dropdown.
+  A union of string literals defaults to a select. Omit select children
+  to generate options or use `Form.Option` for custom labels. Generated
+  enum aliases remain radios. Choice values must match the named field.
+- Override inferred text input types with e.g. `type="password"`. Use
+  `as="textarea" rows={4}` for multiline text. Field helpers read and set
+  input values, which can be unset. Submit receives parsed Zod output.
 - Use `Form.useField(name)` for composed field UIs and `Form.useForm()` for
   form-level controls. Keep these hooks inside descendants of the form.
 - Each mounted form has independent state. Field components, field errors,
@@ -56,9 +60,13 @@ derives field names, submitted data, defaults, and helpers from the schema.
   cleared. An untouched `z.boolean()` checkbox submits `false`. Use a
   refinement to require explicit consent. Optional fields and Zod defaults
   retain their schema behavior.
-- Explicit `defaults` override displayed Zod defaults on mount. Reset clears
-  explicit values, touched fields, errors, and submission status, restores
-  schema defaults, and starts with a clean form.
+- Pass `initialValues` on the form to edit a record. These mount-only values
+  override factory `defaults`, which override schema defaults. Use
+  `form.setValues(partial)` for bulk edits and `form.reset(record)` to load a
+  fresh baseline. Bare reset restores that record or the schema defaults
+  when no record was supplied. Reset clears errors, touched and dirty flags,
+  and submission status. Use `clearError(name)` or `clearErrors()` on the
+  form hook to dismiss messages without changing values.
 
 Ozef infers these native input types from Zod 4 string formats:
 
@@ -82,6 +90,7 @@ styling. Choose the slot that matches the control:
 | Slot         | Scope                             | Typical integration                                            |
 | ------------ | --------------------------------- | -------------------------------------------------------------- |
 | `Input`      | Text, number, and checkbox fields | Native input, shadcn `Input`, or a branch to shadcn `Checkbox` |
+| `Textarea`   | Multiline text fields             | Native textarea or a design-system adapter                      |
 | `InputRadio` | One generated radio item          | Native-style radio item                                        |
 | `Select`     | The complete select control       | shadcn/Radix `Select`                                          |
 | `Option`     | One native option                 | Native selects only                                            |
@@ -157,8 +166,9 @@ For shadcn:
 - Render an error either inline with `field.error` or through
   `<Form.Error name="..." />`, not both.
 
-When a controlled component changes, `field.setValue()` validates immediately,
-while `field.touch()` makes validation feedback visible. Preserve `name`,
+Call `field.setValue()` on change and `field.touch()` on blur.
+Forward the `id` prop on a custom Error slot so Ozef can link its message
+to the field. Preserve `name`,
 `id`, `disabled`, `required`, `aria-invalid`, and `aria-describedby`
 when translating native props into a composite control.
 
@@ -166,13 +176,19 @@ when translating native props into a composite control.
 
 - Install Zod `^4.6.6`, React/React DOM `^19.2.0`, and Jotai `^2.4.2` alongside
   Ozef.
-- Ozef validates the object on mount, change, reset, and submit. Synchronous
+- By default Ozef validates on mount, change, reset and submit. Set
+  `validateOn` and `revalidateOn` (after a submit attempt) to `"change"`,
+  `"blur"` or `"submit"`. The latter two skip initial checks. Use
+  `debounceMs` to delay change checks. Submit always runs immediately.
+  Synchronous
   and asynchronous `.refine()` and `.superRefine()` checks can use
   `path: ["fieldName"]` to target a field. Other issues appear under
   `<Form.Error name="submission" />` on submit.
 - Forward `onSubmit` and `onReset` through custom containers. Ozef waits for
   validation and blocks duplicate submissions. Edits invalidate pending
-  validation results. Cache expensive remote checks in the application.
+  validation results and make late save helpers ineffective. Unchanged
+  async fields reuse their checks until reset or a fresh submit. Put
+  cross-field checks on the object so they see all current values.
 - Import only from `ozef`; do not depend on internal files or `dist` paths.
 - When changing a form, test successful submission, invalid input behavior, and
   any custom component adapter contract.

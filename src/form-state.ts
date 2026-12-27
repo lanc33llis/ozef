@@ -2,17 +2,19 @@ import { atom, createStore, type Atom, type SetStateAction } from "jotai";
 import type { ZodObject } from "zod";
 
 import {
+  createValidator,
   getSchemaDefault,
   parseFormValue,
-  validateSchema,
   type ValidationResult,
 } from "./schema";
 import type {
   FormProps,
   FormUtils,
+  InputData,
   OzefInputSchema,
   ParsedData,
   RawFormData,
+  ValidationOptions,
 } from "./types";
 
 type Flags = Partial<Record<string, true>>;
@@ -43,13 +45,22 @@ function initialState(values: RawFormData): State {
 
 export function createFormState<T extends OzefInputSchema>(
   schema: ZodObject<T>,
-  defaults?: Partial<ParsedData<T>>,
+  defaults?: Partial<InputData<T>>,
+  {
+    validateOn = "change",
+    revalidateOn = validateOn,
+    debounceMs = 0,
+  }: ValidationOptions = {},
 ) {
   type Data = ParsedData<T>;
+  type Input = InputData<T>;
   type Key = keyof T & string;
-  type Actions = FormUtils<Data> & {
+  type Actions = FormUtils<Input> & {
+    clearError: (name: Key | "submission") => void;
+    clearErrors: () => void;
+    setValues: (values: Partial<Input>) => void;
     touch: (name: Key) => void;
-    setValue: <K extends Key>(name: K, value: Data[K]) => void;
+    setValue: <K extends Key>(name: K, value: Input[K]) => void;
     initializeSelect: (name: Key, value: string) => void;
     replace: (values: RawFormData) => void;
   };
@@ -73,6 +84,7 @@ export function createFormState<T extends OzefInputSchema>(
       name,
       {
         value: atom((get) => get(stateAtom).values[name]),
+        errorIds: atom<string[]>([]),
         touched: atom((get) => Boolean(get(stateAtom).touched[name])),
         error: atom((get) => {
           const state = get(stateAtom);
@@ -105,7 +117,7 @@ export function createFormState<T extends OzefInputSchema>(
     };
   }
 
-  function createInstance() {
+  function createInstance(initialValues?: Partial<Input>) {
     const store = createStore();
     const read = () => store.get(stateAtom);
     const patch = (changes: Partial<State>) =>
@@ -117,15 +129,50 @@ export function createFormState<T extends OzefInputSchema>(
       const value = parseFormValue(field, getSchemaDefault(field));
       if (value !== undefined) schemaDefaults[key] = value;
     }
-    let baseline: RawFormData = { ...schemaDefaults, ...defaults };
+    let baseline: RawFormData = {
+      ...schemaDefaults,
+      ...defaults,
+      ...initialValues,
+    };
+    // Without a record, preserve the original reset-to-schema-defaults behavior.
+    let resetValues = initialValues ? { ...baseline } : schemaDefaults;
     store.set(stateAtom, initialState({ ...baseline }));
 
+    let check = createValidator(schema);
+    let schemaValid = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let manual: Messages = {};
     let revision = 0;
     let pending: Promise<ValidationResult> | undefined;
-    let submission: { saving: boolean } | undefined;
+    let submission: { saving: boolean; edited: boolean } | undefined;
 
-    function setError(name: keyof Data | "submission", message: string) {
+    function cancelValidation() {
+      revision++;
+      clearTimeout(timer);
+      timer = undefined;
+      pending = undefined;
+      schemaValid = false;
+    }
+
+    function mode() {
+      return read().submitted ? revalidateOn : validateOn;
+    }
+
+    function clearErrors(name?: Key | "submission") {
+      const errors = { ...read().errors };
+      if (name !== undefined) {
+        delete manual[name];
+        delete errors[name];
+      } else {
+        manual = {};
+      }
+      patch({
+        errors: name === undefined ? {} : errors,
+        isValid: schemaValid && Object.keys(manual).length === 0,
+      });
+    }
+
+    function setError(name: keyof Input | "submission", message: string) {
       const key = String(name);
       manual = { ...manual, [key]: message };
       patch({
@@ -136,10 +183,13 @@ export function createFormState<T extends OzefInputSchema>(
     }
 
     function validate(onValid?: (data: Data) => void) {
+      clearTimeout(timer);
+      timer = undefined;
       const ticket = ++revision;
       const finish = (result: ValidationResult) => {
         if (ticket !== revision) return;
         pending = undefined;
+        schemaValid = result.success;
         const errors = result.success ? {} : { ...result.errors };
         if (!read().submitted) delete errors.submission;
         patch({
@@ -166,21 +216,22 @@ export function createFormState<T extends OzefInputSchema>(
       try {
         const { values } = read();
         result =
-          pending ??
-          validateSchema(
-            schema,
+          (pending && !check.reusedSettled() ? pending : undefined) ??
+          check(
             Object.fromEntries(
               keys.map((key) => [
                 key,
                 parseFormValue(schema.shape[key]!, values[key]),
               ]),
             ),
+            Boolean(onValid),
           );
       } catch {
         fail();
         return;
       }
       if (result instanceof Promise) {
+        schemaValid = false;
         pending = result;
         patch({ isValidating: true, isValid: false });
         void result.then(finish, fail);
@@ -192,9 +243,13 @@ export function createFormState<T extends OzefInputSchema>(
     function replace(values: RawFormData) {
       const dirtyFields: Flags = {};
       const previous = read();
+      const errors = { ...previous.errors };
       for (const key of keys) {
         const value = values[key];
-        if (!Object.is(value, previous.values[key])) delete manual[key];
+        if (!Object.is(value, previous.values[key])) {
+          delete manual[key];
+          delete errors[key];
+        }
         if (
           !Object.is(value, baseline[key]) &&
           !(value === "" && baseline[key] === undefined)
@@ -203,32 +258,50 @@ export function createFormState<T extends OzefInputSchema>(
         }
       }
       delete manual.submission;
-      // Edits supersede a pending validation, never an active save.
-      if (pending) {
-        pending = undefined;
-        if (submission && !submission.saving) {
-          submission = undefined;
-          patch({ submitting: false });
-        }
-      }
-      patch({ values, dirtyFields });
-      validate();
+      delete errors.submission;
+      cancelValidation();
+      // Keep the save lock across edits but retire its callbacks.
+      if (submission?.saving) submission.edited = true;
+      else submission = undefined;
+      const onChange = mode() === "change";
+      patch({
+        values,
+        dirtyFields,
+        errors,
+        submitting: Boolean(submission),
+        isValid: false,
+        isValidating: onChange && debounceMs > 0,
+      });
+      if (!onChange) return;
+      if (debounceMs > 0) timer = setTimeout(() => validate(), debounceMs);
+      else validate();
     }
 
-    function reset() {
+    function reset(values?: Partial<Input>) {
+      // reset can also be passed directly to a React onClick handler.
+      if (values && !("nativeEvent" in values && "preventDefault" in values)) {
+        resetValues = { ...schemaDefaults, ...values };
+      }
       submission = undefined;
-      pending = undefined;
+      cancelValidation();
+      check = createValidator(schema);
       manual = {};
-      baseline = { ...schemaDefaults };
+      baseline = { ...resetValues };
       store.set(stateAtom, initialState({ ...baseline }));
-      validate();
+      if (validateOn === "change") validate();
     }
 
     const actions: Actions = {
       reset,
       setError,
+      clearError: clearErrors,
+      clearErrors: () => clearErrors(),
+      setValues: (values) => replace({ ...read().values, ...values }),
       replace,
-      touch: (name) => patch({ touched: { ...read().touched, [name]: true } }),
+      touch(name) {
+        patch({ touched: { ...read().touched, [name]: true } });
+        if (mode() === "blur" && !pending) validate();
+      },
       setValue: (name, value) => replace({ ...read().values, [name]: value }),
       initializeSelect(name, value) {
         if (read().values[name] !== undefined) return;
@@ -238,9 +311,9 @@ export function createFormState<T extends OzefInputSchema>(
     };
     store.set(actionsAtom, actions);
 
-    function submit(handler: FormProps<Data>["onSubmit"]) {
+    function submit(handler: FormProps<Data, Input>["onSubmit"]) {
       if (submission) return;
-      const token = { saving: false };
+      const token = { saving: false, edited: false };
       submission = token;
       manual = {};
       patch({
@@ -252,11 +325,11 @@ export function createFormState<T extends OzefInputSchema>(
         token.saving = true;
         try {
           await handler?.(data, {
-            reset: () => {
-              if (submission === token) reset();
+            reset: (values?: Partial<Input>) => {
+              if (submission === token && !token.edited) reset(values);
             },
             setError: (key, message) => {
-              if (submission === token) setError(key, message);
+              if (submission === token && !token.edited) setError(key, message);
             },
           });
         } catch {
@@ -272,10 +345,9 @@ export function createFormState<T extends OzefInputSchema>(
     }
 
     function mount() {
-      if (!pending) validate();
+      if (validateOn === "change" && !pending && !timer) validate();
       return () => {
-        revision++;
-        pending = undefined;
+        cancelValidation();
         submission = undefined;
       };
     }

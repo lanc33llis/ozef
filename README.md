@@ -25,7 +25,7 @@ Ozef currently supports this practical Zod subset:
 - `z.templateLiteral()`
 - `z.number()`
 - `z.boolean()`
-- `z.enum(["a", "b"])` for radio groups
+- `z.enum(["a", "b"])` for radio groups or selects
 - `z.union([z.literal("a"), z.literal("b")])` for native selects
 - `.optional()`, `.nullable()`, and `.default()` wrappers around the above
 
@@ -50,7 +50,7 @@ they are not part of the supported API yet.
 
 ## Validation and field values
 
-Ozef validates the full object on mount, edits, reset, and submit. Field and
+By default, Ozef validates the full object on mount, edits, reset, and submit. Field and
 object schemas support synchronous and asynchronous `.refine()` and
 `.superRefine()` checks. Use a field path to show a cross-field error next
 to the relevant input.
@@ -88,11 +88,41 @@ function Availability() {
 }
 ```
 
-Ozef waits for validation before calling `onSubmit`. Editing a value while
-validation is pending cancels that submission attempt. Late results are
-ignored. Network requests already started by a refinement can still finish,
-so cache or debounce expensive checks in your application. An active save
-blocks duplicate submissions until the handler settles or the form resets.
+### Validation timing
+
+```tsx
+const Signup = ozef({
+  schema,
+  validateOn: "blur",
+  revalidateOn: "change",
+  debounceMs: 300,
+});
+```
+
+- `validateOn` defaults to `"change"`. Choose `"blur"` to run checks when a
+  field loses focus or a custom control calls `field.touch()`. Use `"submit"`
+  to wait for submission. Both deferred modes skip checks on mount and reset.
+- `revalidateOn` uses the same choices and defaults to `validateOn`. It takes
+  effect after the first submit attempt and lasts until reset.
+- `debounceMs` delays change checks until typing stops. The default is zero.
+  Values and dirty flags update immediately. Submit skips the delay and
+  waits for validation before calling `onSubmit`.
+
+Each form reuses a field's pending or completed async check while its value
+stays the same. Object refinements run on the whole record at each validation.
+Put rules that depend on multiple fields on the object. Submit refreshes
+completed checks and can share a check already in progress. Reset clears
+the cache. Edits invalidate pending submissions and late validation results.
+Requests that have already started may still finish.
+
+During a save, duplicate submissions stay blocked. Editing the form makes
+that save's `utils.setError()` and `utils.reset()` calls ineffective, so a late
+response cannot overwrite the new draft.
+
+Defaults, field values and setters use Zod input types. `onSubmit` receives
+the parsed output. For example, a `z.string().transform(s => s.length)` field
+holds a string and submits a number. Field readers can return `undefined`
+before a value is set.
 
 ### Initial values and reset
 
@@ -104,9 +134,34 @@ blocks duplicate submissions until the handler settles or the form resets.
 - Ozef displays Zod `.default()` values on mount. An explicit `defaults`
   entry takes precedence. A native select without a value starts on its
   first available option.
-- `form.reset()`, `Form.useReset()`, and native reset buttons clear edits,
-  explicit form values, touched fields, errors, and submission status. Zod
-  defaults and initial native selections become the new clean values.
+
+Pass `initialValues` to edit a record. These values override factory defaults
+on mount. Subsequent prop changes leave edits intact.
+
+```tsx
+<ProfileForm
+  initialValues={user}
+  onSubmit={async (data, utils) => {
+    const saved = await saveProfile(data);
+    utils.reset(saved);
+  }}
+>
+  <ProfileForm.Field name="name" />
+  <ProfileForm.Submit>Save</ProfileForm.Submit>
+</ProfileForm>
+```
+
+- `form.reset(record)` replaces the record and makes it the new clean
+  baseline. Omitted fields fall back to schema defaults and native selections.
+  Supply input values if the schema transforms data.
+- `form.reset()`, the callback returned by `Form.useReset()`, and native
+  reset buttons restore the current record. Without a record, reset clears
+  factory defaults as in 0.5. All resets clear touched and dirty flags,
+  errors and submission status.
+- `form.setValues({ name: "Grace" })` merges edits in one update.
+  `form.clearError("name")`, `form.clearError("submission")` and
+  `form.clearErrors()` dismiss messages. The next check can report schema
+  errors again. Dismissing a message never makes invalid data valid.
 
 ## Basic Usage
 
@@ -165,6 +220,36 @@ Ozef also generates PascalCase components for simple schemas:
 Use this when the schema keys are friendly component names. Use
 `<Form.Field name="...">` when keys are dynamic or not valid component-looking
 identifiers.
+
+## Choosing controls
+
+Override the inferred type on a text-like field, render a multiline string,
+or display an enum as a native select. Both field naming styles work.
+
+```tsx
+const Account = ozef({
+  schema: z.object({
+    password: z.string().min(8),
+    bio: z.string().optional(),
+    country: z.enum(["Canada", "Japan"]),
+  }),
+});
+
+<Account>
+  <Account.Field.Password type="password" autoComplete="new-password" />
+  <Account.Field name="bio" as="textarea" rows={5} />
+  <Account.Field.Country as="select" />
+</Account>;
+```
+
+Selects generate options from the schema when children are omitted. Use
+`Form.Option` for custom labels or ordering. Generated enum choices such as
+`Account.Field.Country.Canada` remain radio inputs.
+
+Visible `Form.Error` and `Form.Errors` messages are associated with the
+corresponding controls through `aria-describedby`. Existing hint IDs are
+preserved. Custom error components should forward their `id`, and custom
+controls should forward `inputProps["aria-describedby"]`.
 
 ## Radio And Select Fields
 
@@ -225,6 +310,7 @@ design. A custom component should use one of two integration patterns:
 | Ozef option  | Replaces                                         | Use it for                                                       |
 | ------------ | ------------------------------------------------ | ---------------------------------------------------------------- |
 | `Input`      | Every generated text, number, and checkbox field | Native inputs, shadcn `Input`, and a branch to shadcn `Checkbox` |
+| `Textarea`   | Fields using `as="textarea"`                     | Multiline text controls                                         |
 | `InputRadio` | Each generated radio item                        | A native-style radio item; not a `RadioGroup` root               |
 | `Select`     | The complete generated native select             | shadcn/Radix `Select` or another controlled select               |
 | `Option`     | Each native `<option>`                           | Styling/wrapping native selects only                             |
@@ -713,8 +799,8 @@ updates across fields.
 | --- | --- |
 | `isDirty` | At least one value differs from its initial or reset value. |
 | `dirtyFields` | A map such as `{ email: true }`. Restoring a value removes its key. |
-| `isValid` | The current schema check succeeded and there are no manual errors. False during validation. |
-| `isValidating` | An asynchronous check for the current values is pending. |
+| `isValid` | The current schema check succeeded and there are no manual errors. False before a check or while validation is pending. |
+| `isValidating` | A debounce timer or an asynchronous check is pending. |
 | `submitted` | A submission has been attempted since the last reset. |
 | `submitting` | A submission is awaiting validation or the submit handler. |
 
@@ -800,8 +886,8 @@ Render every visible error with:
 
 ## Examples
 
-See `examples/vite-react` for a minimal Vite app using the current recommended
-API with custom inputs, hooks, field errors, and submit errors.
+See `examples/vite-react` for a profile editor with per-record initial values,
+debounced checks, field overrides and a reset after saving.
 
 The example links to the local package. From the repository root, run
 
