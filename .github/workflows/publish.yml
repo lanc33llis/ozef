@@ -151,19 +151,69 @@ jobs:
       - name: Publish the verified tarball using npm trusted publishing
         run: npm publish "./ozef-$VERSION.tgz" --tag "$CHANNEL" --access public --provenance --ignore-scripts
 
-  # A failed tag push can be retried without publishing the package again.
-  tag:
-    if: github.event_name == 'workflow_dispatch'
+  # Retry this job independently if tagging or creating the release fails.
+  release:
     needs: [prepare, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Tag the published commit
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_COMMIT: ${{ needs.prepare.outputs.commit }}
-          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f "ref=refs/tags/v$VERSION" -f "sha=$BUILD_COMMIT"
+          if ! git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/v$VERSION" -f "sha=$BUILD_COMMIT"
+          fi
+      - name: Create GitHub Release with changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$tag" --jq .sha)
+          if [[ "$tagged" != "$BUILD_COMMIT" ]]; then
+            echo "::error::$tag does not point to the published commit."
+            exit 1
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY"; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+
+          # Include direct commits alongside GitHub's PR and contributor notes.
+          flags=(--verify-tag --generate-notes)
+          exclude=(--exclude "$tag")
+          if [[ "$CHANNEL" == next ]]; then
+            flags+=(--prerelease --latest=false)
+          else
+            exclude+=(--exclude 'v*-*')
+          fi
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' \
+            "${exclude[@]}" HEAD 2>/dev/null || true)
+          range=HEAD
+          if [[ -n "$previous" ]]; then
+            flags+=(--notes-start-tag "$previous")
+            range="$previous..HEAD"
+          fi
+          commits=$(git log --no-merges -50 --format='- %s (%h)' "$range")
+          {
+            echo "[ozef@$VERSION on npm](https://www.npmjs.com/package/ozef/v/$VERSION)"
+            echo
+            if [[ -n "$commits" ]]; then
+              echo "## Changes"
+              printf '%s\n\n' "$commits"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            --title "Ozef $tag" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
